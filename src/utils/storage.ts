@@ -1,14 +1,33 @@
 import { AppData } from '../types';
 
-const STORAGE_KEY = 'auradaily_app_data_v2';
+const STORAGE_KEY = 'termlog_data_v2';
 
 export const EMPTY_APP_DATA: AppData = {
-  recurringPayments: [],
-  oneTimePayments: [],
-  people: [],
+  expenses: [],
+  recurring: [],
+  tasks: [],
   events: [],
-  tickets: [],
+  stores: [],
 };
+
+function normalizeStores(raw: unknown): string[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(trimmed);
+    }
+  }
+  return result;
+}
 
 export function loadAppData(): AppData {
   try {
@@ -19,14 +38,14 @@ export function loadAppData(): AppData {
     }
     const parsed = JSON.parse(raw);
     return {
-      recurringPayments: parsed.recurringPayments || [],
-      oneTimePayments: parsed.oneTimePayments || [],
-      people: parsed.people || [],
-      events: parsed.events || [],
-      tickets: parsed.tickets || [],
+      expenses: Array.isArray(parsed.expenses) ? parsed.expenses : [],
+      recurring: Array.isArray(parsed.recurring) ? parsed.recurring : [],
+      tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
+      events: Array.isArray(parsed.events) ? parsed.events : [],
+      stores: normalizeStores(parsed.stores),
     };
   } catch (err) {
-    console.warn('Failed to parse local storage data, using empty state', err);
+    console.warn('Failed to load local data, resetting to empty state', err);
     return EMPTY_APP_DATA;
   }
 }
@@ -45,22 +64,22 @@ export function exportDataAsJson(data: AppData): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `auradaily-backup-${new Date().toISOString().split('T')[0]}.json`;
+  a.download = `termlog-backup-${new Date().toISOString().split('T')[0]}.json`;
   a.click();
   URL.revokeObjectURL(url);
 }
 
 export function importDataFromJson(jsonStr: string): AppData {
   const parsed = JSON.parse(jsonStr);
-  if (!parsed.recurringPayments || !parsed.oneTimePayments) {
-    throw new Error('Invalid AuraDaily backup format');
+  if (!parsed || typeof parsed !== 'object' || (!Array.isArray(parsed.expenses) && !Array.isArray(parsed.tasks))) {
+    throw new Error('Invalid TermLog backup file');
   }
   const appData: AppData = {
-    recurringPayments: parsed.recurringPayments || [],
-    oneTimePayments: parsed.oneTimePayments || [],
-    people: parsed.people || [],
-    events: parsed.events || [],
-    tickets: parsed.tickets || [],
+    expenses: Array.isArray(parsed.expenses) ? parsed.expenses : [],
+    recurring: Array.isArray(parsed.recurring) ? parsed.recurring : [],
+    tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
+    events: Array.isArray(parsed.events) ? parsed.events : [],
+    stores: normalizeStores(parsed.stores),
   };
   saveAppData(appData);
   return appData;

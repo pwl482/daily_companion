@@ -1,94 +1,93 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AppData } from '../../types';
 import { isRecurringActiveOnDate } from '../../utils/cronHelper';
-import { TrendingUp, TrendingDown, Calendar, AreaChart, LineChart, Check } from 'lucide-react';
+import { formatEuro, formatEuroCompact } from '../../utils/dateUtils';
+import { TrendingUp, TrendingDown, Check } from 'lucide-react';
 
 interface FinanceEvalTabProps {
   data: AppData;
 }
 
 const CATEGORY_COLORS: Record<string, string> = {
-  Groceries: '#10b981', // emerald
-  Sports: '#06b6d4', // cyan
-  Entertainment: '#ec4899', // pink
-  Dining: '#f59e0b', // amber
-  Rent: '#3b82f6', // blue
-  Internet: '#8b5cf6', // purple
-  Power: '#eab308', // yellow
-  Mobility: '#f97316', // orange
-  Health: '#14b8a6', // teal
-  Shopping: '#a855f7', // violet
-  Other: '#64748b', // slate
+  Groceries: '#f59e0b', // phosphor amber (primary)
+  Dining: '#fb923c', // warm orange
+  Mobility: '#38bdf8', // sky
+  Sports: '#34d399', // mint
+  Shopping: '#c084fc', // soft violet
+  Health: '#2dd4bf', // teal
+  Entertainment: '#f472b6', // rose-pink
+  Rent: '#60a5fa', // blue
+  Utilities: '#facc15', // yellow
+  Subscription: '#a78bfa', // indigo-violet
+  Other: '#94a3b8', // neutral slate
 };
 
 const DEFAULT_PALETTE = [
-  '#3b82f6', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6',
-  '#06b6d4', '#f97316', '#14b8a6', '#6366f1', '#64748b',
+  '#f59e0b', '#34d399', '#38bdf8', '#fb923c', '#f472b6',
+  '#c084fc', '#2dd4bf', '#facc15', '#60a5fa', '#94a3b8',
 ];
 
 export const FinanceEvalTab: React.FC<FinanceEvalTabProps> = ({ data }) => {
-  const [timeRangeMonths, setTimeRangeMonths] = useState<number>(6); // 6 or 12
+  const [timeRangeMonths, setTimeRangeMonths] = useState<6 | 12>(6);
   const [chartType, setChartType] = useState<'stacked_area' | 'lines'>('stacked_area');
-  const [hoveredMonthIndex, setHoveredMonthIndex] = useState<number | null>(null);
-  const [hoveredYoYIndex, setHoveredYoYIndex] = useState<number | null>(null);
+  const [selectedMonthIndex, setSelectedMonthIndex] = useState<number>(5);
+  const [selectedYoYIndex, setSelectedYoYIndex] = useState<number>(11);
 
-  // Extract all unique higher-order categories across one-time and recurring
+  // Build available expense categories, always keeping Groceries first
   const allCategories = useMemo(() => {
-    const cats = new Set<string>();
+    const cats = new Set<string>(['Groceries']);
 
-    data.oneTimePayments.forEach(p => {
-      p.splits.forEach(s => {
-        if (s.primaryCategory) {
-          cats.add(s.primaryCategory);
-        }
-      });
+    data.expenses.forEach((e) => {
+      if (e.category) cats.add(e.category);
     });
 
-    data.recurringPayments.forEach(r => {
-      if (r.type === 'expense') {
-        const cat = r.category.charAt(0).toUpperCase() + r.category.slice(1);
-        cats.add(cat);
+    data.recurring.forEach((r) => {
+      if (r.type === 'expense' && r.category) {
+        cats.add(r.category);
       }
     });
 
-    return Array.from(cats).sort();
-  }, [data]);
+    return Array.from(cats).sort((a, b) => {
+      if (a === 'Groceries') return -1;
+      if (b === 'Groceries') return 1;
+      return a.localeCompare(b);
+    });
+  }, [data.expenses, data.recurring]);
 
-  // Toggleable categories state (starts with all active)
-  const [activeCategories, setActiveCategories] = useState<string[]>(() => allCategories);
+  // Default strictly to Groceries only
+  const [activeCategories, setActiveCategories] = useState<string[]>(['Groceries']);
 
-  React.useEffect(() => {
-    if (activeCategories.length === 0 && allCategories.length > 0) {
-      setActiveCategories(allCategories);
-    }
-  }, [allCategories]);
+  useEffect(() => {
+    setSelectedMonthIndex(timeRangeMonths - 1);
+  }, [timeRangeMonths]);
 
   const toggleCategory = (cat: string) => {
-    if (activeCategories.includes(cat)) {
-      if (activeCategories.length === 1) return;
-      setActiveCategories(activeCategories.filter(c => c !== cat));
-    } else {
-      setActiveCategories([...activeCategories, cat]);
-    }
+    setActiveCategories((prev) => {
+      if (prev.includes(cat)) {
+        if (prev.length === 1) return prev; // Keep at least one selected
+        return prev.filter((c) => c !== cat);
+      }
+      return [...prev, cat];
+    });
   };
 
-  const toggleAllCategories = () => {
+  const selectOnlyOrAll = () => {
     if (activeCategories.length === allCategories.length) {
-      if (allCategories.length > 0) setActiveCategories([allCategories[0]]);
+      setActiveCategories(['Groceries']);
     } else {
       setActiveCategories(allCategories);
     }
   };
 
-  const getCategoryColor = (cat: string, index: number) => {
-    return CATEGORY_COLORS[cat] || DEFAULT_PALETTE[index % DEFAULT_PALETTE.length];
-  };
+  const getCategoryColor = (cat: string, idx: number) =>
+    CATEGORY_COLORS[cat] || DEFAULT_PALETTE[idx % DEFAULT_PALETTE.length];
 
-  // Generate monthly buckets for Category Evolution
+  // Monthly buckets for main trend chart
   const monthlyData = useMemo(() => {
     const buckets: {
       monthKey: string;
       label: string;
+      shortLabel: string;
       categories: Record<string, number>;
       totalExpense: number;
     }[] = [];
@@ -98,785 +97,683 @@ export const FinanceEvalTab: React.FC<FinanceEvalTabProps> = ({ data }) => {
       const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
       const y = d.getFullYear();
       const m = String(d.getMonth() + 1).padStart(2, '0');
-      const monthKey = `${y}-${m}`;
       buckets.push({
-        monthKey,
-        label: d.toLocaleDateString('en-US', { month: 'short', year: '2-digit' }),
+        monthKey: `${y}-${m}`,
+        label: d.toLocaleDateString('en-GB', { month: 'short', year: '2-digit' }),
+        shortLabel: d.toLocaleDateString('en-GB', { month: 'short' }),
         categories: {},
         totalExpense: 0,
       });
     }
 
-    // Process One-Time Payments
-    data.oneTimePayments.forEach(otp => {
-      const otpMonth = otp.date.substring(0, 7);
-      const bucket = buckets.find(b => b.monthKey === otpMonth);
+    // One-time expenses
+    data.expenses.forEach((exp) => {
+      if (!activeCategories.includes(exp.category)) return;
+      const monthKey = exp.date.slice(0, 7);
+      const bucket = buckets.find((b) => b.monthKey === monthKey);
       if (!bucket) return;
-
-      otp.splits.forEach(split => {
-        const cat = split.primaryCategory;
-        if (!activeCategories.includes(cat)) return;
-
-        const amt = split.amount;
-        bucket.categories[cat] = (bucket.categories[cat] || 0) + amt;
-        bucket.totalExpense += amt;
-      });
+      bucket.categories[exp.category] = (bucket.categories[exp.category] || 0) + exp.amount;
+      bucket.totalExpense += exp.amount;
     });
 
-    // Process Recurring Payments
-    buckets.forEach(bucket => {
-      const [yearStr, monthStr] = bucket.monthKey.split('-');
-      const year = parseInt(yearStr, 10);
-      const monthIndex = parseInt(monthStr, 10) - 1;
-      const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+    // Recurring expenses
+    buckets.forEach((bucket) => {
+      const [yStr, mStr] = bucket.monthKey.split('-');
+      const y = parseInt(yStr, 10);
+      const mIdx = parseInt(mStr, 10) - 1;
+      const daysInMonth = new Date(y, mIdx + 1, 0).getDate();
 
       for (let day = 1; day <= daysInMonth; day++) {
         const dayStr = `${bucket.monthKey}-${String(day).padStart(2, '0')}`;
-
-        data.recurringPayments.forEach(rec => {
+        data.recurring.forEach((rec) => {
           if (rec.type !== 'expense') return;
-
-          const recCat = rec.category.charAt(0).toUpperCase() + rec.category.slice(1);
-          if (!activeCategories.includes(recCat)) return;
-
-          rec.subEntries.forEach(sub => {
-            const isActive = isRecurringActiveOnDate(
-              dayStr,
-              sub.startDate,
-              sub.endDate,
-              sub.frequency,
-              sub.dayOfMonth,
-              sub.dayOfWeek,
-              sub.cronExpr
-            );
-
-            if (isActive) {
-              const amt = sub.amount;
-              bucket.categories[recCat] = (bucket.categories[recCat] || 0) + amt;
-              bucket.totalExpense += amt;
-            }
-          });
+          if (!activeCategories.includes(rec.category)) return;
+          if (isRecurringActiveOnDate(dayStr, rec.startDate, rec.frequency, rec.endDate)) {
+            bucket.categories[rec.category] = (bucket.categories[rec.category] || 0) + rec.amount;
+            bucket.totalExpense += rec.amount;
+          }
         });
       }
     });
 
     return buckets;
-  }, [data, timeRangeMonths, activeCategories]);
+  }, [data.expenses, data.recurring, timeRangeMonths, activeCategories]);
 
   const visibleCategories = useMemo(() => {
-    return activeCategories.filter(cat => {
-      return monthlyData.some(b => (b.categories[cat] || 0) > 0);
-    });
+    return activeCategories.filter((cat) =>
+      monthlyData.some((b) => (b.categories[cat] || 0) > 0)
+    );
   }, [activeCategories, monthlyData]);
 
   const summary = useMemo(() => {
-    let filteredTotal = 0;
-    monthlyData.forEach(b => {
-      filteredTotal += b.totalExpense;
-    });
-
-    const avgMonthly = monthlyData.length > 0 ? filteredTotal / monthlyData.length : 0;
-
-    return {
-      filteredTotal,
-      avgMonthly,
-    };
+    const total = monthlyData.reduce((sum, b) => sum + b.totalExpense, 0);
+    const avg = monthlyData.length > 0 ? total / monthlyData.length : 0;
+    return { total, avg };
   }, [monthlyData]);
 
-  // SVG Line / Stacked Area Computations
-  const chartWidth = 600;
-  const chartHeight = 210;
-  const padLeft = 45;
-  const padRight = 15;
-  const padTop = 15;
-  const padBottom = 26;
-
-  const innerW = chartWidth - padLeft - padRight;
-  const innerH = chartHeight - padTop - padBottom;
+  // SVG dimensions for Chart 1
+  const chartW = 600;
+  const chartH = 210;
+  const padL = 48;
+  const padR = 14;
+  const padT = 16;
+  const padB = 28;
+  const innerW = chartW - padL - padR;
+  const innerH = chartH - padT - padB;
 
   const maxY = useMemo(() => {
     if (chartType === 'stacked_area') {
-      const maxTotal = Math.max(...monthlyData.map(b => b.totalExpense), 10);
-      return Math.ceil(maxTotal * 1.15);
-    } else {
-      let maxSingle = 10;
-      monthlyData.forEach(b => {
-        Object.values(b.categories).forEach(val => {
-          if (val > maxSingle) maxSingle = val;
-        });
-      });
-      return Math.ceil(maxSingle * 1.15);
+      const m = Math.max(...monthlyData.map((b) => b.totalExpense), 10);
+      return Math.ceil(m * 1.15);
     }
+    let m = 10;
+    monthlyData.forEach((b) => {
+      Object.values(b.categories).forEach((v) => {
+        if (v > m) m = v;
+      });
+    });
+    return Math.ceil(m * 1.15);
   }, [monthlyData, chartType]);
 
-  const getX = (index: number) => {
-    if (monthlyData.length <= 1) return padLeft + innerW / 2;
-    return padLeft + (index / (monthlyData.length - 1)) * innerW;
-  };
+  const getX = (idx: number) =>
+    monthlyData.length <= 1 ? padL + innerW / 2 : padL + (idx / (monthlyData.length - 1)) * innerW;
 
-  const getY = (val: number) => {
-    return padTop + innerH - (val / maxY) * innerH;
-  };
+  const getY = (val: number) => padT + innerH - (val / maxY) * innerH;
 
   const stackedAreas = useMemo(() => {
     if (chartType !== 'stacked_area') return [];
-
     const baseline = new Array(monthlyData.length).fill(0);
-    const result: {
-      cat: string;
-      color: string;
-      pathD: string;
-    }[] = [];
+    return visibleCategories
+      .map((cat, idx) => {
+        const color = getCategoryColor(cat, idx);
+        const top: { x: number; y: number }[] = [];
+        const bot: { x: number; y: number }[] = [];
+        monthlyData.forEach((b, mIdx) => {
+          const x = getX(mIdx);
+          const val = b.categories[cat] || 0;
+          bot.push({ x, y: getY(baseline[mIdx]) });
+          top.push({ x, y: getY(baseline[mIdx] + val) });
+          baseline[mIdx] += val;
+        });
 
-    visibleCategories.forEach((cat, idx) => {
-      const color = getCategoryColor(cat, idx);
-      const topPoints: { x: number; y: number }[] = [];
-      const bottomPoints: { x: number; y: number }[] = [];
+        let d = `M ${top[0].x},${top[0].y}`;
+        for (let i = 1; i < top.length; i++) d += ` L ${top[i].x},${top[i].y}`;
+        for (let i = bot.length - 1; i >= 0; i--) d += ` L ${bot[i].x},${bot[i].y}`;
+        d += ' Z';
 
-      monthlyData.forEach((b, mIdx) => {
-        const x = getX(mIdx);
-        const val = b.categories[cat] || 0;
-        const yBottom = getY(baseline[mIdx]);
-        const yTop = getY(baseline[mIdx] + val);
-
-        topPoints.push({ x, y: yTop });
-        bottomPoints.push({ x, y: yBottom });
-        baseline[mIdx] += val;
-      });
-
-      let d = `M ${topPoints[0].x},${topPoints[0].y}`;
-      for (let i = 1; i < topPoints.length; i++) {
-        d += ` L ${topPoints[i].x},${topPoints[i].y}`;
-      }
-      for (let i = bottomPoints.length - 1; i >= 0; i--) {
-        d += ` L ${bottomPoints[i].x},${bottomPoints[i].y}`;
-      }
-      d += ' Z';
-
-      result.push({ cat, color, pathD: d });
-    });
-
-    return result.reverse();
+        return { cat, color, pathD: d };
+      })
+      .reverse();
   }, [monthlyData, visibleCategories, chartType, maxY]);
 
   const lineSeries = useMemo(() => {
     if (chartType !== 'lines') return [];
-
     return visibleCategories.map((cat, idx) => {
       const color = getCategoryColor(cat, idx);
-      const points = monthlyData.map((b, mIdx) => ({
+      const pts = monthlyData.map((b, mIdx) => ({
         x: getX(mIdx),
         y: getY(b.categories[cat] || 0),
         val: b.categories[cat] || 0,
       }));
-
-      const d = points.reduce((acc, pt, i) => `${acc} ${i === 0 ? 'M' : 'L'} ${pt.x},${pt.y}`, '');
-      return { cat, color, points, pathD: d };
+      const pathD = pts.reduce((acc, p, i) => `${acc} ${i === 0 ? 'M' : 'L'} ${p.x},${p.y}`, '');
+      return { cat, color, pts, pathD };
     });
   }, [monthlyData, visibleCategories, chartType, maxY]);
 
-  // --- YEAR-OVER-YEAR: STRICTLY FOLLOWS activeCategories FILTER ---
-  const yoyMonthsData = useMemo(() => {
+  // Year-over-Year comparison (last 12M vs prior 12M)
+  const yoyData = useMemo(() => {
     const now = new Date();
-    const result: {
-      monthLabel: string;
-      recentKey: string;
-      priorKey: string;
-      recentVal: number;
-      priorVal: number;
-      diff: number;
-      pct: number;
-    }[] = [];
-
-    const calculateMonthSpend = (ym: string) => {
+    const calcMonth = (ym: string) => {
       let sum = 0;
-
-      // 1. One-time
-      data.oneTimePayments.forEach(otp => {
-        if (otp.date.startsWith(ym)) {
-          otp.splits.forEach(sp => {
-            const cat = sp.primaryCategory;
-            if (activeCategories.includes(cat)) {
-              sum += sp.amount;
-            }
-          });
+      data.expenses.forEach((exp) => {
+        if (exp.date.startsWith(ym) && activeCategories.includes(exp.category)) {
+          sum += exp.amount;
         }
       });
-
-      // 2. Returning
       const [yStr, mStr] = ym.split('-');
       const y = parseInt(yStr, 10);
       const mIdx = parseInt(mStr, 10) - 1;
-      const daysCount = new Date(y, mIdx + 1, 0).getDate();
-
-      for (let day = 1; day <= daysCount; day++) {
-        const dayStr = `${ym}-${String(day).padStart(2, '0')}`;
-        data.recurringPayments.forEach(rec => {
-          if (rec.type !== 'expense') return;
-
-          const cat = rec.category.charAt(0).toUpperCase() + rec.category.slice(1);
-          if (!activeCategories.includes(cat)) return;
-
-          rec.subEntries.forEach(sub => {
-            if (
-              isRecurringActiveOnDate(
-                dayStr,
-                sub.startDate,
-                sub.endDate,
-                sub.frequency,
-                sub.dayOfMonth,
-                sub.dayOfWeek,
-                sub.cronExpr
-              )
-            ) {
-              sum += sub.amount;
+      const days = new Date(y, mIdx + 1, 0).getDate();
+      for (let d = 1; d <= days; d++) {
+        const dayStr = `${ym}-${String(d).padStart(2, '0')}`;
+        data.recurring.forEach((rec) => {
+          if (rec.type === 'expense' && activeCategories.includes(rec.category)) {
+            if (isRecurringActiveOnDate(dayStr, rec.startDate, rec.frequency, rec.endDate)) {
+              sum += rec.amount;
             }
-          });
+          }
         });
       }
-
       return sum;
     };
 
+    const result = [];
     for (let i = 11; i >= 0; i--) {
-      const recentDate = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const priorDate = new Date(recentDate.getFullYear() - 1, recentDate.getMonth(), 1);
-
-      const rY = recentDate.getFullYear();
-      const rM = String(recentDate.getMonth() + 1).padStart(2, '0');
-      const recentKey = `${rY}-${rM}`;
-
-      const pY = priorDate.getFullYear();
-      const pM = String(priorDate.getMonth() + 1).padStart(2, '0');
-      const priorKey = `${pY}-${pM}`;
-
-      const recentVal = calculateMonthSpend(recentKey);
-      const priorVal = calculateMonthSpend(priorKey);
+      const recent = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const prior = new Date(recent.getFullYear() - 1, recent.getMonth(), 1);
+      const rKey = `${recent.getFullYear()}-${String(recent.getMonth() + 1).padStart(2, '0')}`;
+      const pKey = `${prior.getFullYear()}-${String(prior.getMonth() + 1).padStart(2, '0')}`;
+      const recentVal = calcMonth(rKey);
+      const priorVal = calcMonth(pKey);
       const diff = recentVal - priorVal;
-      const pct = priorVal > 0 ? (diff / priorVal) * 100 : (recentVal > 0 ? 100 : 0);
-
+      const pct = priorVal > 0 ? (diff / priorVal) * 100 : recentVal > 0 ? 100 : 0;
       result.push({
-        monthLabel: recentDate.toLocaleDateString('en-US', { month: 'short' }),
-        recentKey,
-        priorKey,
+        label: recent.toLocaleDateString('en-GB', { month: 'short' }),
+        rKey,
         recentVal,
         priorVal,
         diff,
         pct,
       });
     }
-
     return result;
-  }, [data, activeCategories]);
+  }, [data.expenses, data.recurring, activeCategories]);
 
-  // Grouped Bar Chart Computations for YoY
-  const yoyChartWidth = 600;
-  const yoyChartHeight = 200;
-  const yoyPadLeft = 45;
-  const yoyPadRight = 15;
-  const yoyPadTop = 15;
-  const yoyPadBottom = 26;
-
-  const yoyInnerW = yoyChartWidth - yoyPadLeft - yoyPadRight;
-  const yoyInnerH = yoyChartHeight - yoyPadTop - yoyPadBottom;
-
-  const yoyMaxVal = useMemo(() => {
+  const yoyMax = useMemo(() => {
     let max = 10;
-    yoyMonthsData.forEach(m => {
+    yoyData.forEach((m) => {
       if (m.recentVal > max) max = m.recentVal;
       if (m.priorVal > max) max = m.priorVal;
     });
     return Math.ceil(max * 1.15);
-  }, [yoyMonthsData]);
+  }, [yoyData]);
 
-  const groupWidth = yoyInnerW / 12;
-  const barWidth = Math.max(6, (groupWidth - 10) / 2);
-
-  // Weekday Spending Trends respecting active categories
+  // Weekday spending breakdown
   const weekdayTrends = useMemo(() => {
-    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const names = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const sums = [0, 0, 0, 0, 0, 0, 0];
     const counts = [0, 0, 0, 0, 0, 0, 0];
 
-    data.oneTimePayments.forEach(otp => {
-      let matchedAmount = 0;
-      otp.splits.forEach(sp => {
-        if (activeCategories.includes(sp.primaryCategory)) {
-          matchedAmount += sp.amount;
-        }
-      });
-
-      if (matchedAmount > 0) {
-        const d = new Date(otp.date + 'T12:00:00');
-        const dayIdx = d.getDay();
-        sums[dayIdx] += matchedAmount;
-        counts[dayIdx] += 1;
-      }
+    data.expenses.forEach((exp) => {
+      if (!activeCategories.includes(exp.category)) return;
+      const d = new Date(exp.date + 'T12:00:00');
+      const idx = d.getDay();
+      sums[idx] += exp.amount;
+      counts[idx] += 1;
     });
 
-    const ordered = [1, 2, 3, 4, 5, 6, 0].map(idx => ({
-      name: dayNames[idx],
-      dayIdx: idx,
+    const days = [1, 2, 3, 4, 5, 6, 0].map((idx) => ({
+      name: names[idx],
       total: sums[idx],
       count: counts[idx],
     }));
 
-    const maxTotal = Math.max(...ordered.map(d => d.total), 1);
-    return { days: ordered, maxTotal };
-  }, [data.oneTimePayments, activeCategories]);
+    return {
+      days,
+      maxTotal: Math.max(...days.map((d) => d.total), 1),
+    };
+  }, [data.expenses, activeCategories]);
+
+  const activeMonth = monthlyData[Math.min(selectedMonthIndex, monthlyData.length - 1)];
+  const activeYoY = yoyData[Math.min(selectedYoYIndex, yoyData.length - 1)];
+
+  const yoyW = 600;
+  const yoyH = 190;
+  const yoyPadL = 48;
+  const yoyPadR = 12;
+  const yoyPadT = 14;
+  const yoyPadB = 26;
+  const yoyInnerW = yoyW - yoyPadL - yoyPadR;
+  const yoyInnerH = yoyH - yoyPadT - yoyPadB;
+  const groupW = yoyInnerW / 12;
+  const barW = Math.max(6, (groupW - 10) / 2);
 
   return (
-    <div className="space-y-3.5 pb-12 text-slate-100">
-      {/* Toggleable Category Filters Bar */}
-      <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5 sm:p-3 shadow-md space-y-2">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5">
-            <span className="text-xs font-bold text-white">Categories:</span>
+    <div className="space-y-5 pb-8">
+      {/* Header + Range Toggle */}
+      <div className="flex items-end justify-between gap-3">
+        <div>
+          <h1 className="font-mono text-xl sm:text-2xl font-bold text-[#f0f5f2] tracking-tight">
+            Trends
+          </h1>
+          <p className="text-xs font-mono text-[#7c9084] mt-1">
+            {activeCategories.length === 1
+              ? activeCategories[0]
+              : `${activeCategories.length} categories`}
+          </p>
+        </div>
+
+        <div className="grid grid-cols-2 p-1 rounded-[5px] bg-[#131916] border border-[#27342d]">
+          {([6, 12] as const).map((m) => (
             <button
-              onClick={toggleAllCategories}
-              className="text-[10px] text-blue-400 hover:text-blue-300 font-semibold px-1.5 py-0.5 rounded bg-blue-950/60 border border-blue-500/30"
+              key={m}
+              type="button"
+              onClick={() => setTimeRangeMonths(m)}
+              className={`min-h-[38px] sm:min-h-[32px] px-3.5 rounded-[3px] font-mono text-xs font-semibold transition-colors cursor-pointer ${
+                timeRangeMonths === m
+                  ? 'bg-amber-500 text-[#0c100e]'
+                  : 'text-[#8ea095] hover:text-[#e6ece8]'
+              }`}
             >
-              {activeCategories.length === allCategories.length ? 'Clear All' : 'Select All'}
+              {m}M
             </button>
-          </div>
-
-          {/* Time range selector */}
-          <div className="flex items-center gap-1 bg-slate-950 p-0.5 border border-slate-800 rounded-lg text-xs font-semibold">
-            {[6, 12].map(m => (
-              <button
-                key={m}
-                onClick={() => setTimeRangeMonths(m)}
-                className={`px-2 py-0.5 rounded text-[11px] transition ${
-                  timeRangeMonths === m ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {m}M
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Toggleable Category Pills */}
-        <div className="flex flex-wrap gap-1.5">
-          {allCategories.map((cat, idx) => {
-            const isSelected = activeCategories.includes(cat);
-            const color = getCategoryColor(cat, idx);
-
-            return (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => toggleCategory(cat)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition cursor-pointer select-none ${
-                  isSelected
-                    ? 'bg-slate-950 text-white shadow-sm'
-                    : 'bg-slate-950/40 text-slate-500 border-slate-800/60 opacity-60 hover:opacity-80'
-                }`}
-                style={{
-                  borderColor: isSelected ? color : undefined,
-                }}
-              >
-                <span
-                  className="w-2 h-2 rounded-full"
-                  style={{ backgroundColor: color }}
-                />
-                <span>{cat}</span>
-                {isSelected && <Check className="w-3 h-3 text-emerald-400" />}
-              </button>
-            );
-          })}
+          ))}
         </div>
       </div>
 
-      {/* KPI Stats Row */}
-      <div className="grid grid-cols-2 gap-2.5">
-        <div className="p-3 bg-slate-900/80 border border-slate-800 rounded-xl">
-          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-            Spend ({timeRangeMonths}M)
-          </span>
-          <p className="text-lg font-black text-rose-400 mt-0.5 font-mono">
-            ${summary.filteredTotal.toFixed(0)}
-          </p>
-        </div>
+      {/* Mobile-friendly horizontally scrollable category filter strip */}
+      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 sm:flex-wrap">
+        <button
+          type="button"
+          onClick={selectOnlyOrAll}
+          className="min-h-[40px] px-3 rounded-[5px] border border-[#27342d] bg-[#131916] hover:bg-[#1a231e] text-[#8ea095] hover:text-[#f0f5f2] font-mono text-xs font-medium shrink-0 cursor-pointer transition-colors"
+        >
+          {activeCategories.length === allCategories.length ? 'Reset' : 'All'}
+        </button>
 
-        <div className="p-3 bg-slate-900/80 border border-slate-800 rounded-xl">
-          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-            Monthly Average
-          </span>
-          <p className="text-lg font-black text-blue-400 mt-0.5 font-mono">
-            ${summary.avgMonthly.toFixed(0)}/mo
-          </p>
-        </div>
-      </div>
-
-      {/* --- CHART 1: CATEGORY EVOLUTION OVER TIME --- */}
-      <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3.5 sm:p-4 shadow-md space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-slate-800">
-          <div className="flex items-center gap-1.5">
-            <TrendingUp className="w-4 h-4 text-indigo-400 shrink-0" />
-            <h3 className="text-xs sm:text-sm font-bold text-white">Category Evolution Over Time</h3>
-          </div>
-
-          <div className="flex bg-slate-950 p-0.5 border border-slate-800 rounded-lg text-xs">
+        {allCategories.map((cat, idx) => {
+          const isOn = activeCategories.includes(cat);
+          const color = getCategoryColor(cat, idx);
+          return (
             <button
+              key={cat}
+              type="button"
+              onClick={() => toggleCategory(cat)}
+              className={`min-h-[40px] px-3 rounded-[5px] border font-mono text-xs font-medium flex items-center gap-2 shrink-0 cursor-pointer transition-colors ${
+                isOn
+                  ? 'bg-[#1a231e] text-[#f0f5f2]'
+                  : 'bg-[#131916]/60 text-[#708377] border-[#27342d]'
+              }`}
+              style={isOn ? { borderColor: color } : undefined}
+            >
+              <span
+                className="w-2 h-2 rounded-[2px] shrink-0"
+                style={{ backgroundColor: color, opacity: isOn ? 1 : 0.4 }}
+              />
+              <span>{cat}</span>
+              {isOn && <Check className="w-3 h-3 shrink-0" style={{ color }} />}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* KPI Strip */}
+      <div className="grid grid-cols-2 gap-3">
+        <div className="bg-[#131916] border border-[#27342d] rounded-md p-4">
+          <p className="font-mono text-[11px] text-[#7c9084]">
+            Total · {timeRangeMonths}M
+          </p>
+          <p className="font-mono text-2xl sm:text-3xl font-bold text-amber-400 tabular-nums mt-1">
+            {formatEuro(summary.total, 0)}
+          </p>
+        </div>
+        <div className="bg-[#131916] border border-[#27342d] rounded-md p-4">
+          <p className="font-mono text-[11px] text-[#7c9084]">
+            Monthly avg
+          </p>
+          <p className="font-mono text-2xl sm:text-3xl font-bold text-[#f0f5f2] tabular-nums mt-1">
+            {formatEuro(summary.avg, 0)}
+          </p>
+        </div>
+      </div>
+
+      {/* Chart 1: Monthly Evolution */}
+      <section className="bg-[#131916] border border-[#27342d] rounded-md p-4 sm:p-5 space-y-4">
+        <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#202b25]">
+          <h2 className="font-mono text-sm font-semibold text-[#f0f5f2]">
+            Monthly Spending
+          </h2>
+          <div className="grid grid-cols-2 p-0.5 rounded-[5px] bg-[#0c100e] border border-[#27342d]">
+            <button
+              type="button"
               onClick={() => setChartType('stacked_area')}
-              className={`flex items-center gap-1 px-2 py-0.5 rounded transition text-[11px] font-medium ${
-                chartType === 'stacked_area' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
+              className={`min-h-[34px] px-2.5 rounded-[3px] font-mono text-[11px] font-medium cursor-pointer transition-colors ${
+                chartType === 'stacked_area'
+                  ? 'bg-[#1a231e] text-amber-400'
+                  : 'text-[#7c9084] hover:text-[#e6ece8]'
               }`}
             >
-              <AreaChart className="w-3 h-3" />
-              <span>Stacked</span>
+              Area
             </button>
             <button
+              type="button"
               onClick={() => setChartType('lines')}
-              className={`flex items-center gap-1 px-2 py-0.5 rounded transition text-[11px] font-medium ${
-                chartType === 'lines' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
+              className={`min-h-[34px] px-2.5 rounded-[3px] font-mono text-[11px] font-medium cursor-pointer transition-colors ${
+                chartType === 'lines'
+                  ? 'bg-[#1a231e] text-amber-400'
+                  : 'text-[#7c9084] hover:text-[#e6ece8]'
               }`}
             >
-              <LineChart className="w-3 h-3" />
-              <span>Lines</span>
+              Lines
             </button>
           </div>
         </div>
 
-        <div className="w-full overflow-hidden relative">
-          <svg
-            viewBox={`0 0 ${chartWidth} ${chartHeight}`}
-            className="w-full h-auto block select-none"
-            style={{ minHeight: '170px' }}
-          >
-            <defs>
-              {visibleCategories.map((cat, idx) => {
-                const color = getCategoryColor(cat, idx);
+        {summary.total === 0 ? (
+          <div className="py-10 text-center">
+            <p className="font-mono text-sm text-[#8ea095]">
+              No spending in {activeCategories.join(', ')} yet.
+            </p>
+            <p className="text-xs text-[#5d6f64] mt-1">
+              Log an expense or select another category above.
+            </p>
+          </div>
+        ) : (
+          <>
+            <svg
+              viewBox={`0 0 ${chartW} ${chartH}`}
+              className="w-full h-auto block select-none"
+              role="img"
+              aria-label="Monthly spending trend chart"
+            >
+              <defs>
+                {visibleCategories.map((cat, idx) => {
+                  const color = getCategoryColor(cat, idx);
+                  return (
+                    <linearGradient key={cat} id={`tl-grad-${idx}`} x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor={color} stopOpacity="0.45" />
+                      <stop offset="100%" stopColor={color} stopOpacity="0.04" />
+                    </linearGradient>
+                  );
+                })}
+              </defs>
+
+              {[0, 0.25, 0.5, 0.75, 1].map((pct) => {
+                const y = padT + innerH * (1 - pct);
                 return (
-                  <linearGradient key={`grad-${cat}`} id={`grad-${idx}`} x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor={color} stopOpacity="0.75" />
-                    <stop offset="100%" stopColor={color} stopOpacity="0.15" />
-                  </linearGradient>
+                  <g key={pct}>
+                    <line
+                      x1={padL}
+                      y1={y}
+                      x2={padL + innerW}
+                      y2={y}
+                      stroke="#202b25"
+                      strokeDasharray="3,3"
+                      strokeWidth="1"
+                    />
+                    <text
+                      x={padL - 8}
+                      y={y + 3}
+                      textAnchor="end"
+                      fill="#7c9084"
+                      fontSize="10"
+                      fontFamily="JetBrains Mono, monospace"
+                    >
+                      {formatEuroCompact(maxY * pct)}
+                    </text>
+                  </g>
                 );
               })}
-            </defs>
 
-            {[0, 0.25, 0.5, 0.75, 1].map((pct, i) => {
-              const y = padTop + innerH * (1 - pct);
-              const val = Math.round(maxY * pct);
-              return (
-                <g key={i}>
-                  <line
-                    x1={padLeft}
-                    y1={y}
-                    x2={padLeft + innerW}
-                    y2={y}
-                    stroke="#1e293b"
-                    strokeDasharray="3,3"
-                    strokeWidth="1"
-                  />
-                  <text
-                    x={padLeft - 6}
-                    y={y + 3}
-                    textAnchor="end"
-                    fill="#64748b"
-                    fontSize="9"
-                    fontFamily="monospace"
-                  >
-                    ${val}
-                  </text>
-                </g>
-              );
-            })}
-
-            {chartType === 'stacked_area' &&
-              stackedAreas.map((area) => (
-                <path
-                  key={area.cat}
-                  d={area.pathD}
-                  fill={`url(#grad-${visibleCategories.indexOf(area.cat)})`}
-                  stroke={area.color}
-                  strokeWidth="1.5"
-                  className="transition-all duration-200 opacity-90 hover:opacity-100"
+              {/* Selected column guide */}
+              {activeMonth && (
+                <line
+                  x1={getX(selectedMonthIndex)}
+                  y1={padT}
+                  x2={getX(selectedMonthIndex)}
+                  y2={padT + innerH}
+                  stroke="#f59e0b"
+                  strokeOpacity="0.45"
+                  strokeWidth="1"
                 />
-              ))}
+              )}
 
-            {chartType === 'lines' &&
-              lineSeries.map((line) => (
-                <g key={line.cat}>
+              {chartType === 'stacked_area' &&
+                stackedAreas.map((area) => (
                   <path
-                    d={line.pathD}
-                    fill="none"
-                    stroke={line.color}
-                    strokeWidth="2.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
+                    key={area.cat}
+                    d={area.pathD}
+                    fill={`url(#tl-grad-${visibleCategories.indexOf(area.cat)})`}
+                    stroke={area.color}
+                    strokeWidth="2"
                   />
-                  {line.points.map((pt, pIdx) => (
-                    <circle
-                      key={pIdx}
-                      cx={pt.x}
-                      cy={pt.y}
-                      r="3"
-                      fill={line.color}
-                      stroke="#0f172a"
-                      strokeWidth="1.5"
-                    />
-                  ))}
-                </g>
-              ))}
-
-            {monthlyData.map((b, idx) => {
-              const x = getX(idx);
-              const isHovered = hoveredMonthIndex === idx;
-              return (
-                <g key={b.monthKey}>
-                  <text
-                    x={x}
-                    y={chartHeight - 6}
-                    textAnchor="middle"
-                    fill={isHovered ? '#60a5fa' : '#94a3b8'}
-                    fontSize="10"
-                    fontWeight={isHovered ? 'bold' : 'normal'}
-                  >
-                    {b.label}
-                  </text>
-                  <rect
-                    x={x - innerW / (monthlyData.length * 2)}
-                    y={padTop}
-                    width={innerW / monthlyData.length}
-                    height={innerH}
-                    fill="transparent"
-                    className="cursor-pointer"
-                    onMouseEnter={() => setHoveredMonthIndex(idx)}
-                    onMouseLeave={() => setHoveredMonthIndex(null)}
-                  />
-                </g>
-              );
-            })}
-          </svg>
-
-          {hoveredMonthIndex !== null && monthlyData[hoveredMonthIndex] && (
-            <div className="mt-1.5 p-2 bg-slate-950/95 border border-slate-700 rounded-lg text-xs flex flex-wrap items-center justify-between gap-2 shadow-xl">
-              <span className="font-bold text-white">
-                {monthlyData[hoveredMonthIndex].label} Total: ${monthlyData[hoveredMonthIndex].totalExpense.toFixed(2)}
-              </span>
-              <div className="flex flex-wrap gap-2 text-[11px]">
-                {Object.entries(monthlyData[hoveredMonthIndex].categories).map(([cat, amt]) => (
-                  <span key={cat} className="text-slate-300">
-                    <strong className="text-slate-100">{cat}:</strong> ${amt.toFixed(1)}
-                  </span>
                 ))}
+
+              {chartType === 'lines' &&
+                lineSeries.map((line) => (
+                  <g key={line.cat}>
+                    <path
+                      d={line.pathD}
+                      fill="none"
+                      stroke={line.color}
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    {line.pts.map((pt, pIdx) => (
+                      <circle
+                        key={pIdx}
+                        cx={pt.x}
+                        cy={pt.y}
+                        r={pIdx === selectedMonthIndex ? 4.5 : 3}
+                        fill={line.color}
+                        stroke="#0c100e"
+                        strokeWidth="1.5"
+                      />
+                    ))}
+                  </g>
+                ))}
+
+              {monthlyData.map((b, idx) => {
+                const x = getX(idx);
+                const isSelected = idx === selectedMonthIndex;
+                const hitW = innerW / monthlyData.length;
+                return (
+                  <g key={b.monthKey}>
+                    <text
+                      x={x}
+                      y={chartH - 8}
+                      textAnchor="middle"
+                      fill={isSelected ? '#fbbf24' : '#7c9084'}
+                      fontSize="10"
+                      fontFamily="JetBrains Mono, monospace"
+                      fontWeight={isSelected ? '700' : '400'}
+                    >
+                      {timeRangeMonths === 12 ? b.shortLabel.slice(0, 1) : b.shortLabel}
+                    </text>
+                    <rect
+                      x={x - hitW / 2}
+                      y={padT}
+                      width={hitW}
+                      height={innerH + padB}
+                      fill="transparent"
+                      className="cursor-pointer"
+                      onClick={() => setSelectedMonthIndex(idx)}
+                      onMouseEnter={() => setSelectedMonthIndex(idx)}
+                    />
+                  </g>
+                );
+              })}
+            </svg>
+
+            {/* Tap-friendly active month readout */}
+            {activeMonth && (
+              <div className="pt-3 border-t border-[#202b25] flex flex-wrap items-baseline justify-between gap-2">
+                <div className="flex items-baseline gap-2.5">
+                  <span className="font-mono text-xs text-[#8ea095]">{activeMonth.label}</span>
+                  <span className="font-mono text-base font-bold text-amber-400 tabular-nums">
+                    {formatEuro(activeMonth.totalExpense)}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-x-3 gap-y-1 font-mono text-xs text-[#a5b5ab] tabular-nums">
+                  {Object.entries(activeMonth.categories).map(([cat, amt]) => (
+                    <span key={cat}>
+                      {cat} <strong className="text-[#f0f5f2]">{formatEuro(amt, 0)}</strong>
+                    </span>
+                  ))}
+                </div>
               </div>
+            )}
+          </>
+        )}
+      </section>
+
+      {/* Desktop 2-col bottom row: YoY + Weekday */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* Chart 2: Year-over-Year */}
+        <section className="lg:col-span-7 bg-[#131916] border border-[#27342d] rounded-md p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#202b25]">
+            <h2 className="font-mono text-sm font-semibold text-[#f0f5f2]">
+              Year over Year
+            </h2>
+            <div className="flex items-center gap-3 font-mono text-[11px] text-[#8ea095]">
+              <span className="flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-[2px] bg-amber-500" />
+                Current
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-[2px] bg-[#374a40]" />
+                Prior
+              </span>
             </div>
-          )}
-        </div>
-      </div>
-
-      {/* --- CHART 2: YEAR-OVER-YEAR GROUPED BAR CHART (LAST 12M VS PRIOR 12M) --- */}
-      <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3.5 sm:p-4 shadow-md space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-slate-800">
-          <div className="flex items-center gap-1.5">
-            <Calendar className="w-4 h-4 text-blue-400 shrink-0" />
-            <h3 className="text-xs sm:text-sm font-bold text-white">
-              Year-over-Year (Last 12M vs Prior 12M)
-            </h3>
           </div>
 
-          {/* Grouped Bar Legend */}
-          <div className="flex items-center gap-3 text-[11px]">
-            <span className="flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded bg-blue-500" />
-              <span className="text-slate-300">Current 12M</span>
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded bg-slate-600" />
-              <span className="text-slate-400">Prior 12M</span>
-            </span>
-          </div>
-        </div>
-
-        {/* SVG Grouped Bar Chart */}
-        <div className="w-full overflow-hidden relative">
           <svg
-            viewBox={`0 0 ${yoyChartWidth} ${yoyChartHeight}`}
+            viewBox={`0 0 ${yoyW} ${yoyH}`}
             className="w-full h-auto block select-none"
-            style={{ minHeight: '170px' }}
+            role="img"
+            aria-label="Year over year spending comparison"
           >
-            {/* Grid Lines */}
-            {[0, 0.25, 0.5, 0.75, 1].map((pct, i) => {
-              const y = yoyPadTop + yoyInnerH * (1 - pct);
-              const val = Math.round(yoyMaxVal * pct);
+            {[0, 0.5, 1].map((pct) => {
+              const y = yoyPadT + yoyInnerH * (1 - pct);
               return (
-                <g key={i}>
+                <g key={pct}>
                   <line
-                    x1={yoyPadLeft}
+                    x1={yoyPadL}
                     y1={y}
-                    x2={yoyPadLeft + yoyInnerW}
+                    x2={yoyPadL + yoyInnerW}
                     y2={y}
-                    stroke="#1e293b"
+                    stroke="#202b25"
                     strokeDasharray="3,3"
-                    strokeWidth="1"
                   />
                   <text
-                    x={yoyPadLeft - 6}
+                    x={yoyPadL - 8}
                     y={y + 3}
                     textAnchor="end"
-                    fill="#64748b"
-                    fontSize="9"
-                    fontFamily="monospace"
+                    fill="#7c9084"
+                    fontSize="10"
+                    fontFamily="JetBrains Mono, monospace"
                   >
-                    ${val}
+                    {formatEuroCompact(yoyMax * pct)}
                   </text>
                 </g>
               );
             })}
 
-            {/* 12 Month Bar Groups */}
-            {yoyMonthsData.map((m, idx) => {
-              const groupX = yoyPadLeft + idx * groupWidth;
-              const isHovered = hoveredYoYIndex === idx;
-
-              const hPrior = Math.max(2, (m.priorVal / yoyMaxVal) * yoyInnerH);
-              const hRecent = Math.max(2, (m.recentVal / yoyMaxVal) * yoyInnerH);
-
-              const yPrior = yoyPadTop + yoyInnerH - hPrior;
-              const yRecent = yoyPadTop + yoyInnerH - hRecent;
-
-              const xPrior = groupX + 4;
-              const xRecent = xPrior + barWidth + 2;
+            {yoyData.map((m, idx) => {
+              const gx = yoyPadL + idx * groupW;
+              const isSelected = idx === selectedYoYIndex;
+              const hPrior = Math.max(2, (m.priorVal / yoyMax) * yoyInnerH);
+              const hCur = Math.max(2, (m.recentVal / yoyMax) * yoyInnerH);
+              const xPrior = gx + 4;
+              const xCur = xPrior + barW + 2;
 
               return (
-                <g key={m.recentKey}>
-                  {/* Subtle hover background highlight */}
-                  {isHovered && (
+                <g key={m.rKey}>
+                  {isSelected && (
                     <rect
-                      x={groupX}
-                      y={yoyPadTop}
-                      width={groupWidth}
+                      x={gx + 1}
+                      y={yoyPadT}
+                      width={groupW - 2}
                       height={yoyInnerH}
-                      fill="#1e293b"
-                      opacity="0.4"
-                      rx="4"
+                      fill="#1a231e"
+                      rx="3"
                     />
                   )}
-
-                  {/* Prior Year Bar */}
                   <rect
                     x={xPrior}
-                    y={yPrior}
-                    width={barWidth}
+                    y={yoyPadT + yoyInnerH - hPrior}
+                    width={barW}
                     height={hPrior}
-                    fill="#64748b"
-                    rx="2"
-                    className="transition-all duration-200"
+                    fill="#374a40"
+                    rx="1.5"
                   />
-
-                  {/* Current Year Bar */}
                   <rect
-                    x={xRecent}
-                    y={yRecent}
-                    width={barWidth}
-                    height={hRecent}
-                    fill="#3b82f6"
-                    rx="2"
-                    className="transition-all duration-200"
+                    x={xCur}
+                    y={yoyPadT + yoyInnerH - hCur}
+                    width={barW}
+                    height={hCur}
+                    fill={isSelected ? '#fbbf24' : '#f59e0b'}
+                    rx="1.5"
                   />
-
-                  {/* Month Label */}
                   <text
-                    x={groupX + groupWidth / 2}
-                    y={yoyChartHeight - 6}
+                    x={gx + groupW / 2}
+                    y={yoyH - 8}
                     textAnchor="middle"
-                    fill={isHovered ? '#60a5fa' : '#94a3b8'}
+                    fill={isSelected ? '#fbbf24' : '#7c9084'}
                     fontSize="10"
-                    fontWeight={isHovered ? 'bold' : 'normal'}
+                    fontFamily="JetBrains Mono, monospace"
+                    fontWeight={isSelected ? '700' : '400'}
                   >
-                    {m.monthLabel}
+                    {m.label.slice(0, 1)}
                   </text>
-
-                  {/* Hit Rect for Hover/Tap */}
                   <rect
-                    x={groupX}
-                    y={yoyPadTop}
-                    width={groupWidth}
-                    height={yoyInnerH + yoyPadBottom}
+                    x={gx}
+                    y={yoyPadT}
+                    width={groupW}
+                    height={yoyInnerH + yoyPadB}
                     fill="transparent"
                     className="cursor-pointer"
-                    onMouseEnter={() => setHoveredYoYIndex(idx)}
-                    onMouseLeave={() => setHoveredYoYIndex(null)}
-                    onClick={() => setHoveredYoYIndex(isHovered ? null : idx)}
+                    onClick={() => setSelectedYoYIndex(idx)}
+                    onMouseEnter={() => setSelectedYoYIndex(idx)}
                   />
                 </g>
               );
             })}
           </svg>
 
-          {/* Interactive YoY Tooltip Bar */}
-          {hoveredYoYIndex !== null && yoyMonthsData[hoveredYoYIndex] && (
-            <div className="mt-1.5 p-2 bg-slate-950/95 border border-slate-700 rounded-lg text-xs flex flex-wrap items-center justify-between gap-2 shadow-xl">
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-white">
-                  {yoyMonthsData[hoveredYoYIndex].monthLabel}:
-                </span>
-                <span className="text-blue-400 font-mono font-semibold">
-                  Current: ${yoyMonthsData[hoveredYoYIndex].recentVal.toFixed(0)}
-                </span>
-                <span className="text-slate-500">•</span>
-                <span className="text-slate-400 font-mono font-semibold">
-                  Prior: ${yoyMonthsData[hoveredYoYIndex].priorVal.toFixed(0)}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <span
-                  className={`font-mono font-bold flex items-center gap-0.5 ${
-                    yoyMonthsData[hoveredYoYIndex].diff > 0 ? 'text-rose-400' : 'text-emerald-400'
-                  }`}
-                >
-                  {yoyMonthsData[hoveredYoYIndex].diff > 0 ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
-                  {yoyMonthsData[hoveredYoYIndex].diff >= 0 ? `+$${yoyMonthsData[hoveredYoYIndex].diff.toFixed(0)}` : `-$${Math.abs(yoyMonthsData[hoveredYoYIndex].diff).toFixed(0)}`}
-                  {' '}({yoyMonthsData[hoveredYoYIndex].pct >= 0 ? `+${yoyMonthsData[hoveredYoYIndex].pct.toFixed(0)}%` : `${yoyMonthsData[hoveredYoYIndex].pct.toFixed(0)}%`})
-                </span>
-              </div>
+          {activeYoY && (
+            <div className="pt-3 border-t border-[#202b25] flex flex-wrap items-center justify-between gap-2 font-mono text-xs tabular-nums">
+              <span className="text-[#c8d4cd]">
+                {activeYoY.label} ·{' '}
+                <strong className="text-amber-400">{formatEuro(activeYoY.recentVal, 0)}</strong> vs{' '}
+                <span className="text-[#7c9084]">{formatEuro(activeYoY.priorVal, 0)}</span>
+              </span>
+              <span
+                className={`inline-flex items-center gap-1 font-semibold ${
+                  activeYoY.diff > 0 ? 'text-red-400' : 'text-emerald-400'
+                }`}
+              >
+                {activeYoY.diff > 0 ? (
+                  <TrendingUp className="w-3.5 h-3.5" />
+                ) : (
+                  <TrendingDown className="w-3.5 h-3.5" />
+                )}
+                {activeYoY.diff >= 0
+                  ? `+${formatEuro(activeYoY.diff, 0)}`
+                  : `-${formatEuro(Math.abs(activeYoY.diff), 0)}`}{' '}
+                ({activeYoY.pct >= 0 ? `+${activeYoY.pct.toFixed(0)}%` : `${activeYoY.pct.toFixed(0)}%`})
+              </span>
             </div>
           )}
-        </div>
-      </div>
+        </section>
 
-      {/* --- CHART 3: WEEKDAY SPENDING TRENDS --- */}
-      <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3.5 sm:p-4 shadow-md space-y-2.5">
-        <div className="pb-1.5 border-b border-slate-800 flex items-center justify-between">
-          <h3 className="text-xs sm:text-sm font-bold text-white flex items-center gap-1.5">
-            <Calendar className="w-3.5 h-3.5 text-amber-400" />
-            Spending by Weekday (Mon - Sun)
-          </h3>
-          <span className="text-[10px] text-slate-400 font-medium">Follows active categories</span>
-        </div>
+        {/* Chart 3: Spending by Weekday */}
+        <section className="lg:col-span-5 bg-[#131916] border border-[#27342d] rounded-md p-4 sm:p-5 space-y-3.5">
+          <div className="pb-3 border-b border-[#202b25] flex items-center justify-between">
+            <h2 className="font-mono text-sm font-semibold text-[#f0f5f2]">
+              By Weekday
+            </h2>
+            <span className="font-mono text-[11px] text-[#7c9084]">Mon – Sun</span>
+          </div>
 
-        <div className="space-y-1.5 pt-1">
-          {weekdayTrends.days.map((d) => {
-            const pct = (d.total / weekdayTrends.maxTotal) * 100;
-            const isPeak = d.total === weekdayTrends.maxTotal && d.total > 0;
-
-            return (
-              <div key={d.name} className="space-y-0.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className={`font-semibold ${isPeak ? 'text-amber-400' : 'text-slate-300'}`}>
-                    {d.name}
-                  </span>
-                  <span className="font-mono text-slate-300 text-[11px]">
-                    ${d.total.toFixed(2)} ({d.count} txns)
-                  </span>
+          <div className="space-y-3">
+            {weekdayTrends.days.map((d) => {
+              const pct = (d.total / weekdayTrends.maxTotal) * 100;
+              const isPeak = d.total > 0 && d.total === weekdayTrends.maxTotal;
+              return (
+                <div key={d.name} className="space-y-1">
+                  <div className="flex items-center justify-between font-mono text-xs tabular-nums">
+                    <span className={isPeak ? 'text-amber-400 font-bold' : 'text-[#c8d4cd]'}>
+                      {d.name}
+                    </span>
+                    <span className="text-[#8ea095]">
+                      <strong className="text-[#f0f5f2]">{formatEuro(d.total, 0)}</strong> · {d.count}x
+                    </span>
+                  </div>
+                  <div className="h-2 w-full bg-[#0c100e] rounded-[2px] overflow-hidden border border-[#202b25]">
+                    <div
+                      style={{ width: `${d.total > 0 ? Math.max(4, pct) : 0}%` }}
+                      className={`h-full transition-all duration-200 ${
+                        isPeak ? 'bg-amber-500' : 'bg-[#3b826a]'
+                      }`}
+                    />
+                  </div>
                 </div>
-                <div className="h-1.5 w-full bg-slate-950 rounded-full overflow-hidden border border-slate-800">
-                  <div
-                    style={{ width: `${Math.max(2, pct)}%` }}
-                    className={`h-full rounded-full transition-all ${
-                      isPeak ? 'bg-amber-400' : 'bg-blue-500'
-                    }`}
-                  />
-                </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        </section>
       </div>
     </div>
   );

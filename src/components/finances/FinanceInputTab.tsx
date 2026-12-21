@@ -1,8 +1,22 @@
-import React, { useState } from 'react';
-import { AppData, OneTimePayment, OneTimePaymentSplit, RecurringPayment, RecurringSubEntry, PaymentType, RecurrenceFrequency } from '../../types';
+import React, { useMemo, useRef, useState } from 'react';
+import { AppData, EXPENSE_CATEGORIES, Expense, FlowType, RecurrenceFrequency, RecurringFlow } from '../../types';
 import { formatFrequencyLabel } from '../../utils/cronHelper';
-import { formatDisplayDate, getTodayDateString } from '../../utils/dateUtils';
-import { Plus, Trash2, Calendar, DollarSign, Clock, ShoppingCart, RefreshCw, ChevronDown, ChevronUp, Layers, CheckCircle2 } from 'lucide-react';
+import { formatDisplayDate, formatEuro, getTodayDateString } from '../../utils/dateUtils';
+import { Plus, Trash2, Check, AlertCircle, Euro, X, Pencil, ChevronLeft, ChevronRight } from 'lucide-react';
+
+const MANAGE_STORES_VALUE = '__manage_stores__';
+
+function shiftMonthKey(monthKey: string, delta: number): string {
+  const [yStr, mStr] = monthKey.split('-');
+  const d = new Date(parseInt(yStr, 10), parseInt(mStr, 10) - 1 + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function formatMonthKeyLabel(monthKey: string): string {
+  const [yStr, mStr] = monthKey.split('-');
+  const d = new Date(parseInt(yStr, 10), parseInt(mStr, 10) - 1, 1);
+  return d.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
+}
 
 interface FinanceInputTabProps {
   data: AppData;
@@ -10,823 +24,978 @@ interface FinanceInputTabProps {
 }
 
 export const FinanceInputTab: React.FC<FinanceInputTabProps> = ({ data, onUpdateData }) => {
-  const [activeSubTab, setActiveSubTab] = useState<'one_time' | 'recurring'>('one_time');
-  const [successToast, setSuccessToast] = useState<string | null>(null);
+  const formRef = useRef<HTMLElement>(null);
+  const todayStr = getTodayDateString();
+  const currentMonthKey = todayStr.slice(0, 7);
 
-  // --- ONE-TIME PAYMENT STATE ---
-  const [otpDate, setOtpDate] = useState<string>(getTodayDateString());
-  const [otpMerchant, setOtpMerchant] = useState<string>('');
-  const [otpNotes, setOtpNotes] = useState<string>('');
-  const [otpSplits, setOtpSplits] = useState<OneTimePaymentSplit[]>([
-    {
-      id: 'split-1',
-      primaryCategory: 'Groceries',
-      subCategory: 'Default',
-      amount: 0,
-      notes: '',
-    },
-  ]);
+  const [mode, setMode] = useState<'one_time' | 'recurring'>('one_time');
+  const [toast, setToast] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [viewMonth, setViewMonth] = useState<string>(currentMonthKey);
 
-  // --- RECURRING PAYMENT STATE ---
+  // Edit mode state
+  const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
+  const [editingRecurringId, setEditingRecurringId] = useState<string | null>(null);
+
+  const stores = useMemo(() => (Array.isArray(data.stores) ? data.stores : []), [data.stores]);
+
+  // Minimal One-Time Expense fields: Date + Store + Category + Amount
+  const [date, setDate] = useState<string>(todayStr);
+  const [store, setStore] = useState<string>(() =>
+    Array.isArray(data.stores) && data.stores.length > 0 ? data.stores[0] : ''
+  );
+  const [category, setCategory] = useState<string>('Groceries');
+  const [amount, setAmount] = useState<string>('');
+  const [managingStores, setManagingStores] = useState<boolean>(false);
+  const [newStoreName, setNewStoreName] = useState<string>('');
+
+  // Recurring Flow fields (including optional End Date)
   const [recTitle, setRecTitle] = useState<string>('');
-  const [recCategory, setRecCategory] = useState<string>('rent');
-  const [recType, setRecType] = useState<PaymentType>('expense');
-  const [recSubEntries, setRecSubEntries] = useState<RecurringSubEntry[]>([
-    {
-      id: 'sub-init-1',
-      startDate: getTodayDateString(),
-      endDate: null,
-      frequency: 'monthly',
-      dayOfMonth: 1,
-      amount: 0,
-      notes: 'Initial rate',
-    },
-  ]);
-
-  const [expandedRecId, setExpandedRecId] = useState<string | null>(null);
+  const [recType, setRecType] = useState<FlowType>('expense');
+  const [recCategory, setRecCategory] = useState<string>('Rent');
+  const [recFrequency, setRecFrequency] = useState<RecurrenceFrequency>('monthly');
+  const [recAmount, setRecAmount] = useState<string>('');
+  const [recStartDate, setRecStartDate] = useState<string>(todayStr);
+  const [recEndDate, setRecEndDate] = useState<string>('');
 
   const showToast = (msg: string) => {
-    setSuccessToast(msg);
-    setTimeout(() => setSuccessToast(null), 3000);
+    setToast(msg);
+    setTimeout(() => setToast(null), 2200);
   };
 
-  const addSplitLine = () => {
-    setOtpSplits([
-      ...otpSplits,
-      {
-        id: `split-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-        primaryCategory: 'Groceries',
-        subCategory: 'Vacation',
-        amount: 0,
-        notes: '',
-      },
-    ]);
+  const scrollFormIntoView = () => {
+    formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  const removeSplitLine = (index: number) => {
-    if (otpSplits.length <= 1) return;
-    setOtpSplits(otpSplits.filter((_, i) => i !== index));
+  const monthExpenses = useMemo(() => {
+    return data.expenses
+      .filter((e) => e.date.startsWith(viewMonth))
+      .sort((a, b) => {
+        if (b.date !== a.date) return b.date.localeCompare(a.date);
+        return b.createdAt.localeCompare(a.createdAt);
+      });
+  }, [data.expenses, viewMonth]);
+
+  const monthSpendTotal = useMemo(() => {
+    return monthExpenses.reduce((sum, e) => sum + e.amount, 0);
+  }, [monthExpenses]);
+
+  const storeOptions = useMemo(() => {
+    if (store && !stores.includes(store)) {
+      return [...stores, store];
+    }
+    return stores;
+  }, [stores, store]);
+
+  const resetExpenseForm = () => {
+    setEditingExpenseId(null);
+    setDate(todayStr);
+    setStore(stores[0] || '');
+    setCategory('Groceries');
+    setAmount('');
+    setError(null);
   };
 
-  const updateSplitLine = (index: number, field: keyof OneTimePaymentSplit, value: string | number) => {
-    const updated = [...otpSplits];
-    updated[index] = { ...updated[index], [field]: value };
-    setOtpSplits(updated);
+  const resetRecurringForm = () => {
+    setEditingRecurringId(null);
+    setRecTitle('');
+    setRecType('expense');
+    setRecCategory('Rent');
+    setRecFrequency('monthly');
+    setRecAmount('');
+    setRecStartDate(todayStr);
+    setRecEndDate('');
+    setError(null);
   };
 
-  const totalOtpAmount = otpSplits.reduce((sum, s) => sum + (Number(s.amount) || 0), 0);
+  const startEditExpense = (exp: Expense) => {
+    setMode('one_time');
+    setEditingExpenseId(exp.id);
+    setDate(exp.date);
+    setStore(exp.store);
+    setCategory(exp.category);
+    setAmount(String(exp.amount));
+    setManagingStores(false);
+    setError(null);
+    scrollFormIntoView();
+  };
 
-  const handleSaveOneTimePayment = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!otpMerchant.trim()) {
-      alert('Please enter a merchant or description.');
+  const startEditRecurring = (flow: RecurringFlow) => {
+    setMode('recurring');
+    setEditingRecurringId(flow.id);
+    setRecTitle(flow.title);
+    setRecType(flow.type);
+    setRecCategory(flow.category);
+    setRecFrequency(flow.frequency);
+    setRecAmount(String(flow.amount));
+    setRecStartDate(flow.startDate);
+    setRecEndDate(flow.endDate || '');
+    setError(null);
+    scrollFormIntoView();
+  };
+
+  const handleAddStore = () => {
+    const trimmed = newStoreName.trim();
+    if (!trimmed) {
+      setError('Enter a store name to add.');
       return;
     }
-    if (totalOtpAmount <= 0) {
-      alert('Please enter an amount greater than 0.');
+    setError(null);
+    const existing = stores.find((s) => s.toLowerCase() === trimmed.toLowerCase());
+    if (existing) {
+      setStore(existing);
+      setNewStoreName('');
+      showToast(`Selected ${existing}`);
       return;
     }
-
-    const newPayment: OneTimePayment = {
-      id: `otp-${Date.now()}`,
-      date: otpDate,
-      merchant: otpMerchant.trim(),
-      notes: otpNotes.trim(),
-      splits: otpSplits.map(s => ({
-        ...s,
-        amount: Number(s.amount) || 0,
-        subCategory: s.subCategory.trim() || 'Default',
-      })),
-      createdAt: new Date().toISOString(),
-    };
-
+    const nextStores = [...stores, trimmed];
     onUpdateData({
       ...data,
-      oneTimePayments: [newPayment, ...data.oneTimePayments],
+      stores: nextStores,
     });
-
-    setOtpMerchant('');
-    setOtpNotes('');
-    setOtpSplits([
-      {
-        id: `split-${Date.now()}`,
-        primaryCategory: 'Groceries',
-        subCategory: 'Default',
-        amount: 0,
-        notes: '',
-      },
-    ]);
-    showToast('Payment recorded!');
+    setStore(trimmed);
+    setNewStoreName('');
+    showToast(`Added ${trimmed}`);
   };
 
-  const handleDeleteOneTime = (id: string) => {
-    if (window.confirm('Delete this one-time payment?')) {
+  const handleRemoveStore = (storeToRemove: string) => {
+    const nextStores = stores.filter((s) => s !== storeToRemove);
+    onUpdateData({
+      ...data,
+      stores: nextStores,
+    });
+    if (store === storeToRemove) {
+      setStore(nextStores[0] || '');
+    }
+    showToast(`Removed ${storeToRemove}`);
+  };
+
+  const handleSaveExpense = (e: React.FormEvent) => {
+    e.preventDefault();
+    const numericAmount = parseFloat(amount.replace(',', '.'));
+    if (!store.trim()) {
+      setManagingStores(true);
+      setError('Add and select a store first.');
+      return;
+    }
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+      setError('Enter an amount greater than 0.');
+      return;
+    }
+
+    setError(null);
+    const finalDate = date || todayStr;
+    const roundedAmount = Math.round(numericAmount * 100) / 100;
+
+    if (editingExpenseId) {
+      const updatedExpenses = data.expenses.map((item) =>
+        item.id === editingExpenseId
+          ? {
+              ...item,
+              date: finalDate,
+              store: store.trim(),
+              category,
+              amount: roundedAmount,
+            }
+          : item
+      );
       onUpdateData({
         ...data,
-        oneTimePayments: data.oneTimePayments.filter(p => p.id !== id),
+        expenses: updatedExpenses,
       });
+      setViewMonth(finalDate.slice(0, 7));
+      resetExpenseForm();
+      showToast(`Updated ${formatEuro(roundedAmount)}`);
+    } else {
+      const entry: Expense = {
+        id: `exp-${Date.now()}`,
+        date: finalDate,
+        store: store.trim(),
+        category,
+        amount: roundedAmount,
+        createdAt: new Date().toISOString(),
+      };
+
+      onUpdateData({
+        ...data,
+        expenses: [entry, ...data.expenses],
+      });
+      setViewMonth(finalDate.slice(0, 7));
+      setAmount('');
+      showToast(`Saved ${formatEuro(entry.amount)}`);
     }
   };
 
-  const addRecSubEntry = () => {
-    setRecSubEntries([
-      ...recSubEntries,
-      {
-        id: `sub-${Date.now()}`,
-        startDate: getTodayDateString(),
-        endDate: null,
-        frequency: 'monthly',
-        dayOfMonth: 1,
-        amount: 0,
-        notes: 'Rate adjustment',
-      },
-    ]);
-  };
-
-  const removeRecSubEntry = (index: number) => {
-    if (recSubEntries.length <= 1) return;
-    setRecSubEntries(recSubEntries.filter((_, i) => i !== index));
-  };
-
-  const updateRecSubEntry = (index: number, field: keyof RecurringSubEntry, value: any) => {
-    const updated = [...recSubEntries];
-    updated[index] = { ...updated[index], [field]: value };
-    setRecSubEntries(updated);
+  const handleDeleteExpense = (id: string) => {
+    onUpdateData({
+      ...data,
+      expenses: data.expenses.filter((e) => e.id !== id),
+    });
+    setConfirmDeleteId(null);
+    if (editingExpenseId === id) {
+      resetExpenseForm();
+    }
+    showToast('Expense removed');
   };
 
   const handleSaveRecurring = (e: React.FormEvent) => {
     e.preventDefault();
+    const numericAmount = parseFloat(recAmount.replace(',', '.'));
     if (!recTitle.trim()) {
-      alert('Please enter a title.');
+      setError('Enter a title.');
+      return;
+    }
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+      setError('Enter an amount greater than 0.');
       return;
     }
 
-    const validatedSubEntries = recSubEntries.map(sub => ({
-      ...sub,
-      amount: Number(sub.amount) || 0,
-      endDate: sub.endDate ? sub.endDate : null,
-    }));
+    const finalStart = recStartDate || todayStr;
+    const finalEnd = recEndDate.trim() || undefined;
+    if (finalEnd && finalEnd < finalStart) {
+      setError('End date must be on or after the start date.');
+      return;
+    }
 
-    const newRecurring: RecurringPayment = {
-      id: `rec-${Date.now()}`,
-      title: recTitle.trim(),
-      category: recCategory,
-      type: recType,
-      subEntries: validatedSubEntries,
-      createdAt: new Date().toISOString(),
-    };
+    setError(null);
+    const roundedAmount = Math.round(numericAmount * 100) / 100;
 
-    onUpdateData({
-      ...data,
-      recurringPayments: [newRecurring, ...data.recurringPayments],
-    });
-
-    setRecTitle('');
-    setRecSubEntries([
-      {
-        id: `sub-${Date.now()}`,
-        startDate: getTodayDateString(),
-        endDate: null,
-        frequency: 'monthly',
-        dayOfMonth: 1,
-        amount: 0,
-        notes: 'Initial rate',
-      },
-    ]);
-    showToast(`Saved recurring ${newRecurring.title}!`);
-  };
-
-  const handleDeleteRecurring = (id: string) => {
-    if (window.confirm('Delete this recurring payment?')) {
+    if (editingRecurringId) {
+      const updatedRecurring = data.recurring.map((item) =>
+        item.id === editingRecurringId
+          ? {
+              ...item,
+              title: recTitle.trim(),
+              type: recType,
+              category: recCategory,
+              frequency: recFrequency,
+              amount: roundedAmount,
+              startDate: finalStart,
+              endDate: finalEnd,
+            }
+          : item
+      );
       onUpdateData({
         ...data,
-        recurringPayments: data.recurringPayments.filter(r => r.id !== id),
+        recurring: updatedRecurring,
       });
+      resetRecurringForm();
+      showToast(`Updated ${recTitle.trim()}`);
+    } else {
+      const flow: RecurringFlow = {
+        id: `rec-${Date.now()}`,
+        title: recTitle.trim(),
+        type: recType,
+        category: recCategory,
+        frequency: recFrequency,
+        amount: roundedAmount,
+        startDate: finalStart,
+        endDate: finalEnd,
+        createdAt: new Date().toISOString(),
+      };
+
+      onUpdateData({
+        ...data,
+        recurring: [flow, ...data.recurring],
+      });
+      resetRecurringForm();
+      showToast(`Saved ${flow.title}`);
     }
   };
 
+  const handleDeleteRecurring = (id: string) => {
+    onUpdateData({
+      ...data,
+      recurring: data.recurring.filter((r) => r.id !== id),
+    });
+    setConfirmDeleteId(null);
+    if (editingRecurringId === id) {
+      resetRecurringForm();
+    }
+    showToast('Recurring entry removed');
+  };
+
+  const isEditingCurrent = mode === 'one_time' ? !!editingExpenseId : !!editingRecurringId;
+
   return (
-    <div className="space-y-4 pb-12 text-slate-100">
-      {/* Toast */}
-      {successToast && (
-        <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-50 flex items-center gap-1.5 px-3 py-1.5 bg-emerald-500 text-slate-950 font-bold text-xs rounded-lg shadow-xl animate-bounce">
-          <CheckCircle2 className="w-3.5 h-3.5" />
-          <span>{successToast}</span>
+    <div className="space-y-6 pb-8">
+      {/* Feedback toast */}
+      {toast && (
+        <div className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-3.5 py-2 rounded-[5px] bg-emerald-400 text-[#0c100e] font-mono text-xs font-bold shadow-xl whitespace-nowrap">
+          <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+          <span>{toast}</span>
         </div>
       )}
 
-      {/* Subtab Selector - Compact */}
-      <div className="flex bg-slate-900 p-1 rounded-xl border border-slate-800 max-w-sm mx-auto">
-        <button
-          onClick={() => setActiveSubTab('one_time')}
-          className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-            activeSubTab === 'one_time'
-              ? 'bg-blue-600 text-white shadow'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <ShoppingCart className="w-3.5 h-3.5" />
-          <span>One-Time Expenses</span>
-        </button>
-        <button
-          onClick={() => setActiveSubTab('recurring')}
-          className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-            activeSubTab === 'recurring'
-              ? 'bg-blue-600 text-white shadow'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <RefreshCw className="w-3.5 h-3.5" />
-          <span>Returning Flows</span>
-        </button>
+      {/* Top Row: Heading + Month Spend + Mode Toggle */}
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
+        <div>
+          <h1 className="font-mono text-xl sm:text-2xl font-bold text-[#f0f5f2] tracking-tight">
+            Expenses
+          </h1>
+          <p className="text-xs font-mono text-[#7c9084] mt-1 tabular-nums">
+            {formatMonthKeyLabel(viewMonth)}:{' '}
+            <span className="text-amber-400 font-semibold">{formatEuro(monthSpendTotal)}</span> ·{' '}
+            {monthExpenses.length} logged
+          </p>
+        </div>
+
+        <div className="grid grid-cols-2 p-1 rounded-[5px] bg-[#131916] border border-[#27342d] sm:w-auto w-full">
+          <button
+            type="button"
+            onClick={() => {
+              setMode('one_time');
+              setError(null);
+              setConfirmDeleteId(null);
+            }}
+            className={`min-h-[40px] sm:min-h-[34px] px-4 rounded-[3px] font-mono text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              mode === 'one_time'
+                ? 'bg-amber-500 text-[#0c100e]'
+                : 'text-[#8ea095] hover:text-[#e6ece8]'
+            }`}
+          >
+            One-Time
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode('recurring');
+              setError(null);
+              setConfirmDeleteId(null);
+            }}
+            className={`min-h-[40px] sm:min-h-[34px] px-4 rounded-[3px] font-mono text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              mode === 'recurring'
+                ? 'bg-amber-500 text-[#0c100e]'
+                : 'text-[#8ea095] hover:text-[#e6ece8]'
+            }`}
+          >
+            Recurring
+          </button>
+        </div>
       </div>
 
-      {/* --- FORM 1: ONE-TIME PAYMENT WITH SUBCATEGORY SPLIT --- */}
-      {activeSubTab === 'one_time' && (
-        <div className="space-y-4">
-          <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3.5 sm:p-4 shadow-md">
-            <div className="flex items-center justify-between mb-3 pb-2 border-b border-slate-800">
-              <h2 className="text-xs sm:text-sm font-bold text-white flex items-center gap-1.5">
-                <ShoppingCart className="w-4 h-4 text-blue-400" />
-                Log Expense & Category Splits
-              </h2>
-              <div className="text-right">
-                <span className="text-xs font-extrabold text-blue-400 font-mono">
-                  ${totalOtpAmount.toFixed(2)}
-                </span>
-              </div>
-            </div>
+      {/* Desktop 2-col layout: Entry form + List */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Form Panel */}
+        <section
+          ref={formRef}
+          className={`lg:col-span-5 bg-[#131916] border rounded-md p-4 sm:p-5 scroll-mt-18 transition-colors ${
+            isEditingCurrent ? 'border-amber-400/70' : 'border-[#27342d]'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 mb-4">
+            <h2 className="font-mono text-sm font-semibold text-[#f0f5f2]">
+              {mode === 'one_time'
+                ? editingExpenseId
+                  ? 'Edit Expense'
+                  : 'Log Expense'
+                : editingRecurringId
+                ? 'Edit Recurring Flow'
+                : 'Add Recurring Flow'}
+            </h2>
 
-            <form onSubmit={handleSaveOneTimePayment} className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            {isEditingCurrent && (
+              <button
+                type="button"
+                onClick={mode === 'one_time' ? resetExpenseForm : resetRecurringForm}
+                className="min-h-[32px] px-2.5 rounded-[4px] border border-[#27342d] bg-[#0c100e] hover:bg-[#1a231e] font-mono text-[11px] text-[#c8d4cd] cursor-pointer"
+              >
+                Cancel
+              </button>
+            )}
+          </div>
+
+          {error && (
+            <div className="mb-4 px-3 py-2.5 rounded-[5px] border border-red-500/40 bg-red-950/35 text-red-300 font-mono text-xs flex items-center gap-2">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {mode === 'one_time' ? (
+            <form onSubmit={handleSaveExpense} className="space-y-3.5">
+              {/* Row 1: Date + Amount */}
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[10px] font-semibold text-slate-400 mb-1">
+                  <label htmlFor="exp-date" className="block font-mono text-[11px] font-medium text-[#8ea095] mb-1.5">
                     Date
                   </label>
+                  <input
+                    id="exp-date"
+                    type="date"
+                    value={date}
+                    onChange={(e) => setDate(e.target.value)}
+                    required
+                    className="w-full min-h-[46px] px-3 rounded-[5px] bg-[#0c100e] border border-[#27342d] text-[#f0f5f2] font-mono tabular-nums focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="exp-amount" className="block font-mono text-[11px] font-medium text-[#8ea095] mb-1.5">
+                    Amount (€)
+                  </label>
                   <div className="relative">
-                    <Calendar className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2 pointer-events-none" />
+                    <Euro className="w-4 h-4 text-amber-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
-                      type="date"
-                      value={otpDate}
-                      onChange={(e) => setOtpDate(e.target.value)}
+                      id="exp-amount"
+                      type="text"
+                      inputMode="decimal"
+                      value={amount}
+                      onChange={(e) => setAmount(e.target.value.replace(/[^0-9.,]/g, ''))}
+                      placeholder="0.00"
                       required
-                      className="w-full pl-8 pr-2 py-1.5 bg-slate-950 border border-slate-800 rounded-lg text-xs text-white focus:outline-none focus:border-blue-500"
+                      className="w-full min-h-[46px] pl-8 pr-3 rounded-[5px] bg-[#0c100e] border border-[#27342d] text-[#f0f5f2] font-mono tabular-nums font-semibold focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30"
                     />
                   </div>
                 </div>
-
-                <div>
-                  <label className="block text-[10px] font-semibold text-slate-400 mb-1">
-                    Merchant / Store
-                  </label>
-                  <input
-                    type="text"
-                    value={otpMerchant}
-                    onChange={(e) => setOtpMerchant(e.target.value)}
-                    placeholder="Trader Joe's, Cinema..."
-                    required
-                    className="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-800 rounded-lg text-xs text-white focus:outline-none focus:border-blue-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-semibold text-slate-400 mb-1">
-                    Note (Optional)
-                  </label>
-                  <input
-                    type="text"
-                    value={otpNotes}
-                    onChange={(e) => setOtpNotes(e.target.value)}
-                    placeholder="Trip supplies..."
-                    className="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-800 rounded-lg text-xs text-white focus:outline-none focus:border-blue-500"
-                  />
-                </div>
               </div>
 
-              {/* Splits List - Mobile Compact Grid */}
-              <div className="space-y-2 pt-1">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
-                    <Layers className="w-3.5 h-3.5 text-indigo-400" />
-                    Splits ({otpSplits.length})
-                  </span>
+              {/* Row 2: Store dropdown + inline add/remove stores manager */}
+              <div className="space-y-2">
+                <label htmlFor="exp-store" className="block font-mono text-[11px] font-medium text-[#8ea095]">
+                  Store
+                </label>
+                <div className="flex items-center gap-2">
+                  <select
+                    id="exp-store"
+                    value={storeOptions.includes(store) ? store : ''}
+                    onChange={(e) => {
+                      if (e.target.value === MANAGE_STORES_VALUE) {
+                        setManagingStores(true);
+                        setError(null);
+                      } else {
+                        setStore(e.target.value);
+                      }
+                    }}
+                    className="flex-1 min-w-0 min-h-[46px] px-3 rounded-[5px] bg-[#0c100e] border border-[#27342d] text-[#f0f5f2] font-mono focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30"
+                  >
+                    {storeOptions.length === 0 && (
+                      <option value="">No stores yet</option>
+                    )}
+                    {storeOptions.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                    <option value={MANAGE_STORES_VALUE}>+ Manage stores...</option>
+                  </select>
                   <button
                     type="button"
-                    onClick={addSplitLine}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 bg-indigo-950/60 hover:bg-indigo-900/60 text-indigo-300 border border-indigo-500/30 rounded text-[11px] font-semibold transition cursor-pointer"
+                    onClick={() => {
+                      setManagingStores((v) => !v);
+                      setError(null);
+                    }}
+                    className={`min-h-[46px] min-w-[46px] flex items-center justify-center rounded-[5px] border transition-colors cursor-pointer shrink-0 ${
+                      managingStores
+                        ? 'bg-[#1a231e] border-amber-400 text-amber-400'
+                        : 'bg-[#0c100e] border-[#27342d] text-[#8ea095] hover:text-amber-400 hover:border-amber-400/60'
+                    }`}
+                    aria-label={managingStores ? 'Close store manager' : 'Add or remove stores'}
+                    title="Add or remove stores"
                   >
-                    <Plus className="w-3 h-3" />
-                    <span>Split Item</span>
+                    {managingStores ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
                   </button>
                 </div>
 
-                <div className="space-y-2">
-                  {otpSplits.map((split, idx) => (
-                    <div
-                      key={split.id}
-                      className="p-2.5 bg-slate-950 border border-slate-800 rounded-lg space-y-2"
-                    >
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                        {/* Category */}
-                        <div>
-                          <label className="block text-[9px] font-semibold text-slate-400 mb-0.5">
-                            Category
-                          </label>
-                          <select
-                            value={split.primaryCategory}
-                            onChange={(e) => updateSplitLine(idx, 'primaryCategory', e.target.value)}
-                            className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-xs text-white"
+                {managingStores && (
+                  <div className="p-3 rounded-[5px] bg-[#0c100e] border border-[#27342d] space-y-2.5">
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        autoFocus
+                        value={newStoreName}
+                        onChange={(e) => setNewStoreName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddStore();
+                          } else if (e.key === 'Escape') {
+                            setManagingStores(false);
+                            setNewStoreName('');
+                          }
+                        }}
+                        placeholder="Add store name..."
+                        className="flex-1 min-w-0 min-h-[42px] px-3 rounded-[5px] bg-[#131916] border border-[#374a40] text-[#f0f5f2] placeholder:text-[#55665c] focus:outline-none focus:border-amber-400"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddStore}
+                        className="min-h-[42px] px-4 rounded-[5px] bg-emerald-400 hover:bg-emerald-300 text-[#0c100e] font-mono text-xs font-bold cursor-pointer shrink-0"
+                      >
+                        Add
+                      </button>
+                    </div>
+
+                    {stores.length > 0 && (
+                      <ul className="divide-y divide-[#202b25] max-h-48 overflow-y-auto">
+                        {stores.map((s) => (
+                          <li
+                            key={s}
+                            className="min-h-[42px] flex items-center justify-between gap-2"
                           >
-                            <option value="Groceries">Groceries</option>
-                            <option value="Sports">Sports</option>
-                            <option value="Entertainment">Entertainment</option>
-                            <option value="Dining">Dining</option>
-                            <option value="Mobility">Mobility</option>
-                            <option value="Health">Health</option>
-                            <option value="Shopping">Shopping</option>
-                            <option value="Other">Other</option>
-                          </select>
-                        </div>
-
-                        {/* Tag/Subcategory */}
-                        <div>
-                          <label className="block text-[9px] font-semibold text-slate-400 mb-0.5">
-                            Subcategory/Tag
-                          </label>
-                          <input
-                            type="text"
-                            list={`subcat-presets-${idx}`}
-                            value={split.subCategory}
-                            onChange={(e) => updateSplitLine(idx, 'subCategory', e.target.value)}
-                            placeholder="Vacation, Default..."
-                            className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-xs text-white"
-                          />
-                          <datalist id={`subcat-presets-${idx}`}>
-                            <option value="Default" />
-                            <option value="Vacation" />
-                            <option value="Snacks" />
-                            <option value="Equipment" />
-                            <option value="Events" />
-                            <option value="Movies" />
-                            <option value="Climbing" />
-                          </datalist>
-                        </div>
-
-                        {/* Amount */}
-                        <div>
-                          <label className="block text-[9px] font-semibold text-slate-400 mb-0.5">
-                            Amount ($)
-                          </label>
-                          <div className="relative">
-                            <DollarSign className="w-3 h-3 text-slate-500 absolute left-1.5 top-1.5" />
-                            <input
-                              type="number"
-                              step="0.01"
-                              min="0"
-                              value={split.amount || ''}
-                              onChange={(e) => updateSplitLine(idx, 'amount', parseFloat(e.target.value) || 0)}
-                              placeholder="0.00"
-                              required
-                              className="w-full pl-5 pr-1.5 py-1 bg-slate-900 border border-slate-700 rounded text-xs text-white font-mono"
-                            />
-                          </div>
-                        </div>
-
-                        {/* Details & Delete */}
-                        <div className="flex items-end gap-1">
-                          <div className="flex-1">
-                            <label className="block text-[9px] font-semibold text-slate-400 mb-0.5">
-                              Line Details
-                            </label>
-                            <input
-                              type="text"
-                              value={split.notes || ''}
-                              onChange={(e) => updateSplitLine(idx, 'notes', e.target.value)}
-                              placeholder="Organic, pass..."
-                              className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-xs text-slate-300"
-                            />
-                          </div>
-                          {otpSplits.length > 1 && (
                             <button
                               type="button"
-                              onClick={() => removeSplitLine(idx)}
-                              className="p-1 text-slate-500 hover:text-rose-400 mb-0.5"
+                              onClick={() => {
+                                setStore(s);
+                                setManagingStores(false);
+                              }}
+                              className={`flex-1 min-w-0 text-left font-mono text-xs truncate py-2 cursor-pointer ${
+                                store === s
+                                  ? 'text-amber-400 font-semibold'
+                                  : 'text-[#c8d4cd] hover:text-[#f0f5f2]'
+                              }`}
+                            >
+                              {s}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveStore(s)}
+                              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-[4px] text-[#6d8075] hover:text-red-400 hover:bg-red-950/30 transition-colors cursor-pointer shrink-0"
+                              aria-label={`Remove ${s}`}
+                              title={`Remove ${s}`}
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
               </div>
 
-              <div className="flex justify-end pt-1">
-                <button
-                  type="submit"
-                  className="w-full sm:w-auto px-4 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-lg shadow transition flex items-center justify-center gap-1.5"
+              {/* Row 3: Category */}
+              <div>
+                <label htmlFor="exp-category" className="block font-mono text-[11px] font-medium text-[#8ea095] mb-1.5">
+                  Category
+                </label>
+                <select
+                  id="exp-category"
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                  className="w-full min-h-[46px] px-3 rounded-[5px] bg-[#0c100e] border border-[#27342d] text-[#f0f5f2] font-mono focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Save (${totalOtpAmount.toFixed(2)})</span>
-                </button>
+                  {EXPENSE_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
               </div>
+
+              <button
+                type="submit"
+                className="w-full min-h-[48px] mt-1 rounded-[5px] bg-amber-500 hover:bg-amber-400 active:scale-[0.99] text-[#0c100e] font-mono text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                {editingExpenseId ? (
+                  <>
+                    <Check className="w-4 h-4 stroke-[2.5]" />
+                    <span>Save Changes</span>
+                  </>
+                ) : (
+                  <>
+                    <Plus className="w-4 h-4 stroke-[2.5]" />
+                    <span>Save Expense</span>
+                  </>
+                )}
+              </button>
             </form>
-          </div>
-
-          {/* Transactions List */}
-          <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3.5 shadow-md space-y-2.5">
-            <h3 className="text-xs font-bold text-white flex items-center gap-1.5">
-              <ShoppingCart className="w-3.5 h-3.5 text-blue-400" />
-              Recorded Payments ({data.oneTimePayments.length})
-            </h3>
-
-            {data.oneTimePayments.length === 0 ? (
-              <p className="text-xs text-slate-500 py-3 text-center">No one-time payments entered yet.</p>
-            ) : (
-              <div className="space-y-2">
-                {data.oneTimePayments.map((payment) => {
-                  const paymentTotal = payment.splits.reduce((sum, s) => sum + s.amount, 0);
-                  return (
-                    <div
-                      key={payment.id}
-                      className="p-2.5 bg-slate-950 border border-slate-800/80 rounded-lg flex items-start justify-between gap-2"
-                    >
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-bold text-white truncate">{payment.merchant}</span>
-                          <span className="text-[10px] text-slate-400 font-mono">
-                            {formatDisplayDate(payment.date)}
-                          </span>
-                        </div>
-                        {payment.notes && (
-                          <p className="text-[11px] text-slate-400 truncate italic">{payment.notes}</p>
-                        )}
-                        <div className="flex flex-wrap gap-1 mt-1.5">
-                          {payment.splits.map((sp) => (
-                            <span
-                              key={sp.id}
-                              className="text-[10px] px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-300"
-                            >
-                              <span>{sp.primaryCategory}</span>
-                              <span className="text-slate-500 mx-0.5">:</span>
-                              <span className="text-slate-400">{sp.subCategory}</span>
-                              <strong className="text-white ml-1 font-mono">${sp.amount.toFixed(2)}</strong>
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="text-xs font-bold text-white font-mono">
-                          -${paymentTotal.toFixed(2)}
-                        </span>
-                        <button
-                          onClick={() => handleDeleteOneTime(payment.id)}
-                          className="p-1 text-slate-500 hover:text-rose-400 rounded"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
+          ) : (
+            <form onSubmit={handleSaveRecurring} className="space-y-3.5">
+              <div>
+                <label htmlFor="rec-title" className="block font-mono text-[11px] font-medium text-[#8ea095] mb-1.5">
+                  Title
+                </label>
+                <input
+                  id="rec-title"
+                  type="text"
+                  value={recTitle}
+                  onChange={(e) => setRecTitle(e.target.value)}
+                  placeholder="Rent, Salary, Internet..."
+                  required
+                  className="w-full min-h-[46px] px-3 rounded-[5px] bg-[#0c100e] border border-[#27342d] text-[#f0f5f2] placeholder:text-[#55665c] focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30"
+                />
               </div>
-            )}
-          </div>
-        </div>
-      )}
 
-      {/* --- FORM 2: RETURNING PAYMENTS WITH MULTI-PERIOD RATE HISTORY --- */}
-      {activeSubTab === 'recurring' && (
-        <div className="space-y-4">
-          <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3.5 sm:p-4 shadow-md">
-            <h2 className="text-xs sm:text-sm font-bold text-white flex items-center gap-1.5 mb-3 pb-2 border-b border-slate-800">
-              <RefreshCw className="w-4 h-4 text-emerald-400" />
-              Configure Recurring Flow & Rate Periods
-            </h2>
-
-            <form onSubmit={handleSaveRecurring} className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[10px] font-semibold text-slate-400 mb-1">
-                    Contract Title
+                  <label className="block font-mono text-[11px] font-medium text-[#8ea095] mb-1.5">
+                    Type
                   </label>
-                  <input
-                    type="text"
-                    value={recTitle}
-                    onChange={(e) => setRecTitle(e.target.value)}
-                    placeholder="Rent, Salary, Power..."
-                    required
-                    className="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-800 rounded-lg text-xs text-white focus:outline-none focus:border-blue-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-semibold text-slate-400 mb-1">
-                    Flow Type
-                  </label>
-                  <div className="flex bg-slate-950 p-0.5 border border-slate-800 rounded-lg">
+                  <div className="grid grid-cols-2 p-1 rounded-[5px] bg-[#0c100e] border border-[#27342d] min-h-[46px]">
                     <button
                       type="button"
                       onClick={() => setRecType('expense')}
-                      className={`flex-1 py-1 text-[11px] font-bold rounded transition ${
+                      className={`rounded-[3px] font-mono text-xs font-semibold cursor-pointer transition-colors ${
                         recType === 'expense'
-                          ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
-                          : 'text-slate-400'
+                          ? 'bg-red-500/20 text-red-300'
+                          : 'text-[#7c9084]'
                       }`}
                     >
-                      Expense (-)
+                      Out
                     </button>
                     <button
                       type="button"
                       onClick={() => setRecType('income')}
-                      className={`flex-1 py-1 text-[11px] font-bold rounded transition ${
+                      className={`rounded-[3px] font-mono text-xs font-semibold cursor-pointer transition-colors ${
                         recType === 'income'
-                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                          : 'text-slate-400'
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : 'text-[#7c9084]'
                       }`}
                     >
-                      Income (+)
+                      In
                     </button>
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-[10px] font-semibold text-slate-400 mb-1">
+                  <label htmlFor="rec-amount" className="block font-mono text-[11px] font-medium text-[#8ea095] mb-1.5">
+                    Amount (€)
+                  </label>
+                  <div className="relative">
+                    <Euro className="w-4 h-4 text-amber-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      id="rec-amount"
+                      type="text"
+                      inputMode="decimal"
+                      value={recAmount}
+                      onChange={(e) => setRecAmount(e.target.value.replace(/[^0-9.,]/g, ''))}
+                      placeholder="0.00"
+                      required
+                      className="w-full min-h-[46px] pl-8 pr-3 rounded-[5px] bg-[#0c100e] border border-[#27342d] text-[#f0f5f2] font-mono tabular-nums font-semibold focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="rec-freq" className="block font-mono text-[11px] font-medium text-[#8ea095] mb-1.5">
+                    Frequency
+                  </label>
+                  <select
+                    id="rec-freq"
+                    value={recFrequency}
+                    onChange={(e) => setRecFrequency(e.target.value as RecurrenceFrequency)}
+                    className="w-full min-h-[46px] px-3 rounded-[5px] bg-[#0c100e] border border-[#27342d] text-[#f0f5f2] font-mono focus:outline-none focus:border-amber-400"
+                  >
+                    <option value="monthly">Monthly</option>
+                    <option value="weekly">Weekly</option>
+                    <option value="yearly">Yearly</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="rec-cat" className="block font-mono text-[11px] font-medium text-[#8ea095] mb-1.5">
                     Category
                   </label>
                   <select
+                    id="rec-cat"
                     value={recCategory}
                     onChange={(e) => setRecCategory(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-800 rounded-lg text-xs text-white focus:outline-none focus:border-blue-500"
+                    className="w-full min-h-[46px] px-3 rounded-[5px] bg-[#0c100e] border border-[#27342d] text-[#f0f5f2] font-mono focus:outline-none focus:border-amber-400"
                   >
-                    <option value="rent">Rent / Housing</option>
-                    <option value="internet">Internet / Telecom</option>
-                    <option value="power">Power / Electricity</option>
-                    <option value="mobility">Mobility / Transit</option>
-                    <option value="income">Income / Salary</option>
-                    <option value="insurance">Insurance</option>
-                    <option value="subscription">Subscription</option>
-                    <option value="other">Other</option>
+                    {EXPENSE_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                    <option value="Income">Income</option>
                   </select>
                 </div>
               </div>
 
-              {/* Rate History Periods */}
-              <div className="space-y-2 pt-1">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
-                    <Clock className="w-3.5 h-3.5 text-emerald-400" />
-                    Rate Periods ({recSubEntries.length})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={addRecSubEntry}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-950/60 hover:bg-emerald-900/60 text-emerald-300 border border-emerald-500/30 rounded text-[11px] font-semibold transition"
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>Add Period</span>
-                  </button>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="rec-start" className="block font-mono text-[11px] font-medium text-[#8ea095] mb-1.5">
+                    Starts
+                  </label>
+                  <input
+                    id="rec-start"
+                    type="date"
+                    value={recStartDate}
+                    onChange={(e) => setRecStartDate(e.target.value)}
+                    required
+                    className="w-full min-h-[46px] px-3 rounded-[5px] bg-[#0c100e] border border-[#27342d] text-[#f0f5f2] font-mono tabular-nums focus:outline-none focus:border-amber-400"
+                  />
                 </div>
 
-                <div className="space-y-2">
-                  {recSubEntries.map((sub, idx) => (
-                    <div
-                      key={sub.id}
-                      className="p-2.5 bg-slate-950 border border-slate-800 rounded-lg space-y-2"
-                    >
-                      <div className="flex items-center justify-between text-[11px] font-bold text-slate-300">
-                        <span>Period #{idx + 1}</span>
-                        {recSubEntries.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => removeRecSubEntry(idx)}
-                            className="text-rose-400 text-[10px]"
-                          >
-                            Remove
-                          </button>
-                        )}
-                      </div>
-
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                        <div>
-                          <label className="block text-[9px] font-semibold text-slate-400 mb-0.5">
-                            Start Date
-                          </label>
-                          <input
-                            type="date"
-                            value={sub.startDate}
-                            onChange={(e) => updateRecSubEntry(idx, 'startDate', e.target.value)}
-                            required
-                            className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-xs text-white"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-[9px] font-semibold text-slate-400 mb-0.5">
-                            End Date (Blank = Ongoing)
-                          </label>
-                          <input
-                            type="date"
-                            value={sub.endDate || ''}
-                            onChange={(e) => updateRecSubEntry(idx, 'endDate', e.target.value || null)}
-                            placeholder="Ongoing"
-                            className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-xs text-white"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-[9px] font-semibold text-slate-400 mb-0.5">
-                            Frequency
-                          </label>
-                          <select
-                            value={sub.frequency}
-                            onChange={(e) => updateRecSubEntry(idx, 'frequency', e.target.value as RecurrenceFrequency)}
-                            className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-xs text-white"
-                          >
-                            <option value="monthly">Monthly</option>
-                            <option value="weekly">Weekly</option>
-                            <option value="bi-weekly">Bi-Weekly</option>
-                            <option value="yearly">Yearly</option>
-                            <option value="custom_cron">Cron</option>
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className="block text-[9px] font-semibold text-slate-400 mb-0.5">
-                            Rate ($)
-                          </label>
-                          <div className="relative">
-                            <DollarSign className="w-3 h-3 text-slate-500 absolute left-1.5 top-1.5" />
-                            <input
-                              type="number"
-                              step="0.01"
-                              min="0"
-                              value={sub.amount || ''}
-                              onChange={(e) => updateRecSubEntry(idx, 'amount', parseFloat(e.target.value) || 0)}
-                              placeholder="0.00"
-                              required
-                              className="w-full pl-5 pr-1.5 py-1 bg-slate-900 border border-slate-700 rounded text-xs text-white font-mono"
-                            />
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Frequency-specific row */}
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {sub.frequency === 'monthly' && (
-                          <div>
-                            <label className="block text-[9px] font-semibold text-slate-400 mb-0.5">
-                              Day of Month (1-31)
-                            </label>
-                            <input
-                              type="number"
-                              min="1"
-                              max="31"
-                              value={sub.dayOfMonth ?? 1}
-                              onChange={(e) => updateRecSubEntry(idx, 'dayOfMonth', parseInt(e.target.value, 10))}
-                              className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-xs text-white font-mono"
-                            />
-                          </div>
-                        )}
-
-                        {sub.frequency === 'weekly' && (
-                          <div>
-                            <label className="block text-[9px] font-semibold text-slate-400 mb-0.5">
-                              Day of Week
-                            </label>
-                            <select
-                              value={sub.dayOfWeek ?? 1}
-                              onChange={(e) => updateRecSubEntry(idx, 'dayOfWeek', parseInt(e.target.value, 10))}
-                              className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-xs text-white"
-                            >
-                              <option value="1">Mon</option>
-                              <option value="2">Tue</option>
-                              <option value="3">Wed</option>
-                              <option value="4">Thu</option>
-                              <option value="5">Fri</option>
-                              <option value="6">Sat</option>
-                              <option value="0">Sun</option>
-                            </select>
-                          </div>
-                        )}
-
-                        <div>
-                          <label className="block text-[9px] font-semibold text-slate-400 mb-0.5">
-                            Period Label (Optional)
-                          </label>
-                          <input
-                            type="text"
-                            value={sub.notes || ''}
-                            onChange={(e) => updateRecSubEntry(idx, 'notes', e.target.value)}
-                            placeholder="Intro promo, renewal..."
-                            className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-xs text-slate-300"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  ))}
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label htmlFor="rec-end" className="font-mono text-[11px] font-medium text-[#8ea095]">
+                      Ends (optional)
+                    </label>
+                    {recEndDate && (
+                      <button
+                        type="button"
+                        onClick={() => setRecEndDate('')}
+                        className="font-mono text-[10px] text-amber-400 hover:text-amber-300 cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    id="rec-end"
+                    type="date"
+                    value={recEndDate}
+                    min={recStartDate || undefined}
+                    onChange={(e) => setRecEndDate(e.target.value)}
+                    className="w-full min-h-[46px] px-3 rounded-[5px] bg-[#0c100e] border border-[#27342d] text-[#f0f5f2] font-mono tabular-nums focus:outline-none focus:border-amber-400"
+                  />
                 </div>
               </div>
 
-              <div className="flex justify-end pt-1">
-                <button
-                  type="submit"
-                  className="w-full sm:w-auto px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-lg shadow transition flex items-center justify-center gap-1.5"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Save Recurring Flow</span>
-                </button>
-              </div>
+              <button
+                type="submit"
+                className="w-full min-h-[48px] mt-1 rounded-[5px] bg-amber-500 hover:bg-amber-400 active:scale-[0.99] text-[#0c100e] font-mono text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                {editingRecurringId ? (
+                  <>
+                    <Check className="w-4 h-4 stroke-[2.5]" />
+                    <span>Save Changes</span>
+                  </>
+                ) : (
+                  <>
+                    <Plus className="w-4 h-4 stroke-[2.5]" />
+                    <span>Save Recurring</span>
+                  </>
+                )}
+              </button>
             </form>
-          </div>
+          )}
+        </section>
 
-          {/* List of Recurring Payments */}
-          <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3.5 shadow-md space-y-2.5">
-            <h3 className="text-xs font-bold text-white flex items-center gap-1.5">
-              <RefreshCw className="w-3.5 h-3.5 text-emerald-400" />
-              Active Returning Flows ({data.recurringPayments.length})
-            </h3>
+        {/* Entries List */}
+        <section className="lg:col-span-7 bg-[#131916] border border-[#27342d] rounded-md overflow-hidden">
+          {mode === 'one_time' ? (
+            <div className="px-3 sm:px-4 py-2.5 border-b border-[#27342d] flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setViewMonth((m) => shiftMonthKey(m, -1))}
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-[5px] border border-[#27342d] bg-[#0c100e] hover:border-amber-400/60 hover:text-amber-400 text-[#c8d4cd] transition-colors cursor-pointer shrink-0"
+                aria-label="Previous month"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
 
-            {data.recurringPayments.length === 0 ? (
-              <p className="text-xs text-slate-500 py-3 text-center">No returning contracts entered yet.</p>
+              <div className="text-center min-w-0">
+                <h2 className="font-mono text-sm font-bold text-[#f0f5f2] truncate">
+                  {formatMonthKeyLabel(viewMonth)}
+                </h2>
+                <p className="font-mono text-[11px] text-[#7c9084] tabular-nums">
+                  {formatEuro(monthSpendTotal)} · {monthExpenses.length} {monthExpenses.length === 1 ? 'item' : 'items'}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setViewMonth((m) => shiftMonthKey(m, 1))}
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-[5px] border border-[#27342d] bg-[#0c100e] hover:border-amber-400/60 hover:text-amber-400 text-[#c8d4cd] transition-colors cursor-pointer shrink-0"
+                aria-label="Next month"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          ) : (
+            <div className="px-4 sm:px-5 py-3.5 border-b border-[#27342d] flex items-center justify-between">
+              <h2 className="font-mono text-sm font-semibold text-[#f0f5f2]">
+                Recurring Flows
+              </h2>
+              <span className="font-mono text-xs text-[#7c9084] tabular-nums">
+                {data.recurring.length} items
+              </span>
+            </div>
+          )}
+
+          {mode === 'one_time' ? (
+            monthExpenses.length === 0 ? (
+              <div className="px-5 py-12 text-center">
+                <p className="font-mono text-sm text-[#8ea095]">
+                  No expenses in {formatMonthKeyLabel(viewMonth)}.
+                </p>
+                <p className="text-xs text-[#5d6f64] mt-1">
+                  Use the arrows above to browse other months or log a new entry.
+                </p>
+              </div>
             ) : (
-              <div className="space-y-2">
-                {data.recurringPayments.map((item) => {
-                  const isExpanded = expandedRecId === item.id;
-                  const latestSub = item.subEntries[item.subEntries.length - 1];
-
+              <ul className="divide-y divide-[#202b25]">
+                {monthExpenses.map((exp) => {
+                  const isConfirming = confirmDeleteId === exp.id;
+                  const isEditing = editingExpenseId === exp.id;
                   return (
-                    <div
-                      key={item.id}
-                      className="p-2.5 bg-slate-950 border border-slate-800 rounded-lg space-y-1.5"
+                    <li
+                      key={exp.id}
+                      className={`min-h-[60px] px-4 sm:px-5 py-3 flex items-center justify-between gap-2 transition-colors ${
+                        isEditing ? 'bg-amber-500/10' : 'hover:bg-[#1a231e]/60'
+                      }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-xs font-bold text-white truncate">{item.title}</span>
-                            <span
-                              className={`text-[9px] uppercase font-bold px-1.5 py-0.5 rounded ${
-                                item.type === 'income'
-                                  ? 'bg-emerald-950 text-emerald-300 border border-emerald-500/30'
-                                  : 'bg-rose-950 text-rose-300 border border-rose-500/30'
-                              }`}
+                      <button
+                        type="button"
+                        onClick={() => startEditExpense(exp)}
+                        className="min-w-0 flex-1 text-left cursor-pointer"
+                        aria-label={`Edit ${exp.store} expense`}
+                      >
+                        <p className="text-sm font-semibold text-[#f0f5f2] truncate">
+                          {exp.store}
+                        </p>
+                        <p className="font-mono text-xs text-[#7c9084] mt-0.5 tabular-nums truncate">
+                          {formatDisplayDate(exp.date)} · {exp.category}
+                        </p>
+                      </button>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span className="font-mono text-sm font-bold text-[#f0f5f2] tabular-nums mr-1">
+                          -{formatEuro(exp.amount)}
+                        </span>
+
+                        {isConfirming ? (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="min-h-[36px] px-2 rounded-[4px] bg-[#1a231e] border border-[#27342d] font-mono text-xs text-[#c8d4cd] cursor-pointer"
                             >
-                              {item.type}
-                            </span>
+                              No
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteExpense(exp.id)}
+                              className="min-h-[36px] px-2.5 rounded-[4px] bg-red-500 text-[#0c100e] font-mono text-xs font-bold cursor-pointer"
+                            >
+                              Del
+                            </button>
                           </div>
-                          {latestSub && (
-                            <p className="text-[11px] text-slate-400 font-mono mt-0.5">
-                              ${latestSub.amount.toFixed(2)} •{' '}
-                              {formatFrequencyLabel(latestSub.frequency, latestSub.dayOfMonth, latestSub.dayOfWeek, latestSub.cronExpr)}
-                            </p>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            onClick={() => setExpandedRecId(isExpanded ? null : item.id)}
-                            className="px-2 py-0.5 text-[11px] text-slate-300 hover:text-white bg-slate-800 rounded flex items-center gap-0.5"
-                          >
-                            <span>Periods ({item.subEntries.length})</span>
-                            {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                          </button>
-                          <button
-                            onClick={() => handleDeleteRecurring(item.id)}
-                            className="p-1 text-slate-500 hover:text-rose-400"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Expandable Periods */}
-                      {isExpanded && (
-                        <div className="mt-2 pt-2 border-t border-slate-800 space-y-1.5">
-                          {item.subEntries.map((sub, sIdx) => (
-                            <div
-                              key={sub.id}
-                              className="p-2 bg-slate-900 border border-slate-800 rounded text-[11px] flex items-center justify-between"
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => startEditExpense(exp)}
+                              className={`min-h-[40px] min-w-[38px] flex items-center justify-center rounded-[5px] transition-colors cursor-pointer ${
+                                isEditing
+                                  ? 'text-amber-400 bg-amber-500/15'
+                                  : 'text-[#6d8075] hover:text-amber-400 hover:bg-[#1a231e]'
+                              }`}
+                              aria-label={`Edit ${exp.store}`}
                             >
-                              <span className="text-slate-300">
-                                P{sIdx + 1}: {sub.startDate} → {sub.endDate || 'Ongoing'}
-                              </span>
-                              <span className="font-mono font-bold text-emerald-400">
-                                ${sub.amount.toFixed(2)}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(exp.id)}
+                              className="min-h-[40px] min-w-[38px] flex items-center justify-center rounded-[5px] text-[#6d8075] hover:text-red-400 hover:bg-red-950/30 transition-colors cursor-pointer"
+                              aria-label={`Delete ${exp.store}`}
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </li>
                   );
                 })}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+              </ul>
+            )
+          ) : data.recurring.length === 0 ? (
+            <div className="px-5 py-12 text-center">
+              <p className="font-mono text-sm text-[#8ea095]">No recurring flows yet.</p>
+              <p className="text-xs text-[#5d6f64] mt-1">
+                Add rent, subscriptions, or salary to include them in Trends.
+              </p>
+            </div>
+          ) : (
+            <ul className="divide-y divide-[#202b25]">
+              {data.recurring.map((flow) => {
+                const isConfirming = confirmDeleteId === flow.id;
+                const isEditing = editingRecurringId === flow.id;
+                const isEnded = !!(flow.endDate && flow.endDate < todayStr);
+                return (
+                  <li
+                    key={flow.id}
+                    className={`min-h-[60px] px-4 sm:px-5 py-3 flex items-center justify-between gap-2 transition-colors ${
+                      isEditing ? 'bg-amber-500/10' : 'hover:bg-[#1a231e]/60'
+                    } ${isEnded ? 'opacity-60' : ''}`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => startEditRecurring(flow)}
+                      className="min-w-0 flex-1 text-left cursor-pointer"
+                      aria-label={`Edit ${flow.title}`}
+                    >
+                      <p className="text-sm font-semibold text-[#f0f5f2] truncate">
+                        {flow.title}
+                        {isEnded && (
+                          <span className="font-mono text-[11px] font-normal text-[#8ea095] ml-2">
+                            Ended
+                          </span>
+                        )}
+                      </p>
+                      <p className="font-mono text-xs text-[#7c9084] mt-0.5 tabular-nums truncate">
+                        {flow.category} · {formatFrequencyLabel(flow.frequency, flow.startDate)}
+                        {flow.endDate ? ` · until ${formatDisplayDate(flow.endDate)}` : ''}
+                      </p>
+                    </button>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <span
+                        className={`font-mono text-sm font-bold tabular-nums mr-1 ${
+                          flow.type === 'income' ? 'text-emerald-400' : 'text-[#f0f5f2]'
+                        }`}
+                      >
+                        {flow.type === 'income' ? '+' : '-'}
+                        {formatEuro(flow.amount)}
+                      </span>
+
+                      {isConfirming ? (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="min-h-[36px] px-2 rounded-[4px] bg-[#1a231e] border border-[#27342d] font-mono text-xs text-[#c8d4cd] cursor-pointer"
+                          >
+                            No
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteRecurring(flow.id)}
+                            className="min-h-[36px] px-2.5 rounded-[4px] bg-red-500 text-[#0c100e] font-mono text-xs font-bold cursor-pointer"
+                          >
+                            Del
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => startEditRecurring(flow)}
+                            className={`min-h-[40px] min-w-[38px] flex items-center justify-center rounded-[5px] transition-colors cursor-pointer ${
+                              isEditing
+                                ? 'text-amber-400 bg-amber-500/15'
+                                : 'text-[#6d8075] hover:text-amber-400 hover:bg-[#1a231e]'
+                            }`}
+                            aria-label={`Edit ${flow.title}`}
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(flow.id)}
+                            className="min-h-[40px] min-w-[38px] flex items-center justify-center rounded-[5px] text-[#6d8075] hover:text-red-400 hover:bg-red-950/30 transition-colors cursor-pointer"
+                            aria-label={`Delete ${flow.title}`}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      </div>
     </div>
   );
 };

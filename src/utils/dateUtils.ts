@@ -1,5 +1,3 @@
-import { UnavailableInterval } from '../types';
-
 export function formatDate(date: Date | string): string {
   const d = typeof date === 'string' ? new Date(date + (date.length === 10 ? 'T00:00:00' : '')) : date;
   const year = d.getFullYear();
@@ -11,70 +9,59 @@ export function formatDate(date: Date | string): string {
 export function formatDisplayDate(dateStr: string): string {
   if (!dateStr) return '';
   const d = new Date(dateStr + (dateStr.length === 10 ? 'T00:00:00' : ''));
-  return d.toLocaleDateString('en-US', {
-    month: 'short',
+  return d.toLocaleDateString('en-GB', {
     day: 'numeric',
-    year: 'numeric',
+    month: 'short',
   });
 }
 
-export function formatMonthYear(date: Date | string): string {
-  const d = typeof date === 'string' ? new Date(date + (date.length === 10 ? 'T00:00:00' : '')) : date;
-  return d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+export function formatDisplayDateWithYear(dateStr: string): string {
+  if (!dateStr) return '';
+  const d = new Date(dateStr + (dateStr.length === 10 ? 'T00:00:00' : ''));
+  return d.toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
 }
 
 export function getTodayDateString(): string {
   return formatDate(new Date());
 }
 
-export function getWeekdayName(dateStr: string): string {
-  const d = new Date(dateStr + 'T00:00:00');
-  return d.toLocaleDateString('en-US', { weekday: 'short' });
-}
+export function getRelativeDateLabel(dateStr: string, todayStr: string): {
+  label: string;
+  state: 'overdue' | 'today' | 'soon' | 'future';
+} {
+  if (!dateStr) return { label: '', state: 'future' };
+  const target = new Date(dateStr + 'T00:00:00');
+  const today = new Date(todayStr + 'T00:00:00');
+  const diffDays = Math.round((target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
 
-export function isDateWithinInterval(targetDate: string, startDate: string, endDate: string): boolean {
-  return targetDate >= startDate && targetDate <= endDate;
-}
-
-/**
- * Checks if a person's unavailable intervals clash with a given date range
- */
-export function findConflictingInterval(
-  targetDate: string,
-  intervals: UnavailableInterval[]
-): UnavailableInterval | null {
-  for (const interval of intervals) {
-    if (isDateWithinInterval(targetDate, interval.startDate, interval.endDate)) {
-      return interval;
-    }
+  if (diffDays < 0) {
+    return {
+      label: diffDays === -1 ? 'Yesterday' : `${Math.abs(diffDays)}d ago`,
+      state: 'overdue',
+    };
   }
-  return null;
+  if (diffDays === 0) return { label: 'Today', state: 'today' };
+  if (diffDays === 1) return { label: 'Tomorrow', state: 'soon' };
+  if (diffDays <= 6) return { label: `In ${diffDays}d`, state: 'soon' };
+  return { label: formatDisplayDate(dateStr), state: 'future' };
 }
 
-/**
- * Get days of a month as string array YYYY-MM-DD
- */
-export function getDaysInMonth(year: number, monthZeroIndexed: number): string[] {
-  const days: string[] = [];
-  const date = new Date(year, monthZeroIndexed, 1);
-  while (date.getMonth() === monthZeroIndexed) {
-    days.push(formatDate(date));
-    date.setDate(date.getDate() + 1);
-  }
-  return days;
+export function formatEuro(amount: number, decimals: number = 2): string {
+  const safe = Number.isFinite(amount) ? amount : 0;
+  return `€${safe.toLocaleString('en-IE', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  })}`;
 }
 
-/**
- * Generates an array of past N months strings: ['2026-05', '2026-06', ...]
- */
-export function getRecentMonthsList(count: number = 6): string[] {
-  const result: string[] = [];
-  const now = new Date();
-  for (let i = count - 1; i >= 0; i--) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    result.push(`${y}-${m}`);
+export function formatEuroCompact(amount: number): string {
+  const safe = Number.isFinite(amount) ? amount : 0;
+  if (Math.abs(safe) >= 1000) {
+    return `€${(safe / 1000).toFixed(1)}k`;
   }
-  return result;
+  return `€${Math.round(safe)}`;
 }

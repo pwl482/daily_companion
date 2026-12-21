@@ -13,12 +13,12 @@ export const PWAInstallButton: React.FC = () => {
   if (isInstallable) {
     return (
       <button
+        type="button"
         onClick={install}
-        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 rounded-lg shadow-sm transition active:scale-95 cursor-pointer"
-        title="Install Android / Web App"
+        className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-[5px] bg-amber-500 hover:bg-amber-400 text-[#0c100e] font-mono text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
       >
-        <Download className="w-3.5 h-3.5" />
-        <span>Install App</span>
+        <Download className="w-3.5 h-3.5 shrink-0" />
+        <span>Install</span>
       </button>
     );
   }
@@ -27,47 +27,46 @@ export const PWAInstallButton: React.FC = () => {
     return (
       <>
         <button
+          type="button"
           onClick={() => setShowIOSGuide(true)}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-300 border border-blue-500/40 bg-blue-950/40 hover:bg-blue-900/40 rounded-lg transition active:scale-95 cursor-pointer"
+          className="inline-flex items-center gap-1.5 min-h-[36px] px-2.5 rounded-[5px] border border-amber-500/40 bg-amber-500/10 text-amber-300 font-mono text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
         >
-          <Smartphone className="w-3.5 h-3.5" />
-          <span>Install on iOS</span>
+          <Smartphone className="w-3.5 h-3.5 shrink-0" />
+          <span className="hidden sm:inline">Install</span>
         </button>
 
         {showIOSGuide && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4">
-            <div className="w-full max-w-sm rounded-2xl bg-slate-900 border border-slate-800 p-6 shadow-2xl text-slate-200">
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="text-base font-bold text-white flex items-center gap-2">
-                  <Smartphone className="w-5 h-5 text-blue-400" />
-                  Install on iPhone / iPad
-                </h3>
+          <div
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-xs p-0 sm:p-4"
+            onClick={() => setShowIOSGuide(false)}
+          >
+            <div
+              className="w-full sm:max-w-sm rounded-t-xl sm:rounded-lg bg-[#131916] border border-[#27342d] p-5 text-[#e6ece8] space-y-4 shadow-2xl pb-safe"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="w-10 h-1 rounded-full bg-[#374a40] mx-auto -mt-1 sm:hidden" />
+              <div className="flex items-center justify-between pb-2 border-b border-[#27342d]">
+                <h3 className="font-mono text-sm font-bold text-[#f0f5f2]">Install on iOS</h3>
                 <button
+                  type="button"
                   onClick={() => setShowIOSGuide(false)}
-                  className="p-1 text-slate-400 hover:text-white rounded-lg"
+                  className="min-h-[40px] min-w-[40px] -mr-2 flex items-center justify-center text-[#8ea095] hover:text-[#f0f5f2] cursor-pointer"
+                  aria-label="Close"
                 >
-                  <X className="w-5 h-5" />
+                  <X className="w-4 h-4" />
                 </button>
               </div>
-              <ol className="space-y-3 text-sm text-slate-300">
-                <li className="flex gap-2">
-                  <span className="font-bold text-blue-400">1.</span>
-                  <span>Tap the <strong>Share</strong> button (box with upward arrow) in the Safari toolbar.</span>
-                </li>
-                <li className="flex gap-2">
-                  <span className="font-bold text-blue-400">2.</span>
-                  <span>Scroll down the action sheet and tap <strong>Add to Home Screen</strong>.</span>
-                </li>
-                <li className="flex gap-2">
-                  <span className="font-bold text-blue-400">3.</span>
-                  <span>Confirm by tapping <strong>Add</strong> at the top right.</span>
-                </li>
+              <ol className="space-y-2.5 text-sm text-[#c8d4cd]">
+                <li>1. Tap the <strong className="text-[#f0f5f2]">Share</strong> icon in Safari.</li>
+                <li>2. Select <strong className="text-[#f0f5f2]">Add to Home Screen</strong>.</li>
+                <li>3. Tap <strong className="text-[#f0f5f2]">Add</strong> to confirm.</li>
               </ol>
               <button
+                type="button"
                 onClick={() => setShowIOSGuide(false)}
-                className="mt-6 w-full rounded-xl bg-slate-800 hover:bg-slate-700 py-2.5 text-sm font-semibold text-white transition cursor-pointer"
+                className="w-full min-h-[44px] rounded-[5px] bg-amber-500 text-[#0c100e] font-mono text-xs font-bold cursor-pointer"
               >
-                Got it
+                Done
               </button>
             </div>
           </div>
@@ -76,16 +75,5 @@ export const PWAInstallButton: React.FC = () => {
     );
   }
 
-  // Fallback desktop / browser notice if not yet prompted
-  return (
-    <button
-      onClick={() => {
-        alert('To install this app on your device:\n• On Android: Tap Chrome menu (⋮) -> "Add to Home screen" or "Install App".\n• On iOS: Tap Share -> "Add to Home Screen".');
-      }}
-      className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-400 hover:text-slate-200 border border-slate-700 hover:border-slate-600 rounded-lg transition"
-    >
-      <Download className="w-3 h-3" />
-      <span>Install PWA</span>
-    </button>
-  );
+  return null;
 };

@@ -1,1 +1,91 @@
 @import "tailwindcss";
+
+@theme {
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-term-bg: #0c100e;
+  --color-term-surface: #131916;
+  --color-term-elevated: #1a231e;
+  --color-term-border: #27342d;
+  --color-term-border-strong: #374a40;
+  --color-term-amber: #f59e0b;
+  --color-term-amber-soft: #fbbf24;
+  --color-term-mint: #34d399;
+  --color-term-coral: #f87171;
+  --color-term-sky: #38bdf8;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: #0c100e;
+    color: #e6ece8;
+    font-family: var(--font-sans);
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: none;
+  }
+
+  body {
+    background-image: radial-gradient(rgba(245, 158, 11, 0.045) 1px, transparent 1px);
+    background-size: 20px 20px;
+  }
+
+  /* Keep numeric figures aligned everywhere */
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Prevent iOS Safari input zoom by ensuring comfortable base sizing on touch */
+  input[type="text"],
+  input[type="number"],
+  input[type="date"],
+  input[type="search"],
+  select,
+  textarea {
+    font-size: 16px;
+  }
+
+  @media (min-width: 640px) {
+    input[type="text"],
+    input[type="number"],
+    input[type="date"],
+    input[type="search"],
+    select,
+    textarea {
+      font-size: 13px;
+    }
+  }
+
+  /* Dark native date picker calendar indicator tint */
+  input[type="date"]::-webkit-calendar-picker-indicator {
+    filter: invert(0.8) sepia(0.3) saturate(2) hue-rotate(5deg);
+    cursor: pointer;
+    opacity: 0.75;
+  }
+  input[type="date"]::-webkit-calendar-picker-indicator:hover {
+    opacity: 1;
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

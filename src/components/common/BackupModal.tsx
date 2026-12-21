@@ -11,16 +11,16 @@ interface BackupModalProps {
 
 export const BackupModal: React.FC<BackupModalProps> = ({ data, onUpdateData, onClose }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [status, setStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
 
   const handleExport = () => {
     try {
       exportDataAsJson(data);
-      setSuccessMsg('Backup file downloaded successfully!');
-      setTimeout(() => setSuccessMsg(null), 3000);
+      setStatus({ type: 'ok', text: 'Backup downloaded as JSON.' });
+      setTimeout(() => setStatus(null), 3000);
     } catch {
-      setErrorMsg('Failed to export backup file.');
+      setStatus({ type: 'err', text: 'Could not export backup.' });
     }
   };
 
@@ -34,115 +34,124 @@ export const BackupModal: React.FC<BackupModalProps> = ({ data, onUpdateData, on
         const text = event.target?.result as string;
         const imported = importDataFromJson(text);
         onUpdateData(imported);
-        setSuccessMsg('Data imported successfully!');
-        setTimeout(() => setSuccessMsg(null), 3000);
+        setStatus({ type: 'ok', text: 'Backup restored successfully.' });
+        setTimeout(() => setStatus(null), 3000);
       } catch (err: unknown) {
-        setErrorMsg((err as Error).message || 'Invalid backup file format');
+        setStatus({ type: 'err', text: (err as Error).message || 'Invalid JSON backup.' });
       }
     };
     reader.readAsText(file);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const handleClearData = () => {
-    if (window.confirm('Are you sure you want to clear all your data? This action cannot be undone unless you have an exported backup.')) {
-      onUpdateData(EMPTY_APP_DATA);
-      setSuccessMsg('All local data cleared!');
-      setTimeout(() => setSuccessMsg(null), 3000);
-    }
+  const handleConfirmClear = () => {
+    onUpdateData(EMPTY_APP_DATA);
+    setConfirmClear(false);
+    setStatus({ type: 'ok', text: 'All local data cleared.' });
+    setTimeout(() => setStatus(null), 3000);
   };
 
+  const counts = `${data.expenses.length} expenses · ${data.recurring.length} recurring · ${data.tasks.length} tasks · ${data.events.length} events`;
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4">
-      <div className="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-xl shadow-2xl overflow-hidden p-4 sm:p-5 text-slate-100 space-y-4">
-        <div className="flex items-center justify-between pb-2 border-b border-slate-800">
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-xs p-0 sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full sm:max-w-sm bg-[#131916] border border-[#27342d] rounded-t-xl sm:rounded-lg p-5 text-[#e6ece8] space-y-4 shadow-2xl pb-safe"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="w-10 h-1 rounded-full bg-[#374a40] mx-auto -mt-1 sm:hidden" />
+
+        <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#27342d]">
           <div>
-            <h3 className="text-sm font-bold text-white">Data Management & Backup</h3>
-            <p className="text-[11px] text-slate-400">Export or import your offline JSON backup</p>
+            <h3 className="font-mono text-sm font-bold text-[#f0f5f2]">Local Data</h3>
+            <p className="text-xs font-mono text-[#7c9084] mt-0.5 tabular-nums">{counts}</p>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition"
+            className="min-h-[40px] min-w-[40px] -mr-2 -mt-2 flex items-center justify-center text-[#8ea095] hover:text-[#f0f5f2] rounded-[5px] cursor-pointer"
+            aria-label="Close"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {successMsg && (
-          <div className="p-2.5 bg-emerald-950/60 border border-emerald-500/40 rounded-lg text-emerald-300 text-xs flex items-center gap-1.5">
-            <Check className="w-3.5 h-3.5 shrink-0" />
-            <span>{successMsg}</span>
-          </div>
-        )}
-
-        {errorMsg && (
-          <div className="p-2.5 bg-rose-950/60 border border-rose-500/40 rounded-lg text-rose-300 text-xs flex items-center gap-1.5">
-            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-            <span>{errorMsg}</span>
+        {status && (
+          <div
+            className={`px-3 py-2.5 rounded-[5px] border text-xs font-mono flex items-center gap-2 ${
+              status.type === 'ok'
+                ? 'bg-emerald-950/50 border-emerald-500/40 text-emerald-300'
+                : 'bg-red-950/50 border-red-500/40 text-red-300'
+            }`}
+          >
+            {status.type === 'ok' ? (
+              <Check className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span>{status.text}</span>
           </div>
         )}
 
         <div className="space-y-2.5">
-          {/* Export to JSON */}
-          <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-semibold text-white">Export to JSON</p>
-              <p className="text-[10px] text-slate-400">Save payments, events & people</p>
-            </div>
-            <button
-              onClick={handleExport}
-              className="flex items-center gap-1 px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold shadow transition cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Export</span>
-            </button>
-          </div>
-
-          {/* Import from JSON */}
-          <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-semibold text-white">Import from JSON</p>
-              <p className="text-[10px] text-slate-400">Restore from an exported backup</p>
-            </div>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".json"
-              onChange={handleFileChange}
-              className="hidden"
-            />
-            <button
-              onClick={() => fileInputRef.current?.click()}
-              className="flex items-center gap-1 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs font-semibold transition cursor-pointer"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              <span>Import</span>
-            </button>
-          </div>
-
-          {/* Clear Data */}
-          <div className="p-3 rounded-lg bg-slate-950/60 border border-slate-800/80 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-semibold text-slate-300">Clear All Local Data</p>
-              <p className="text-[10px] text-slate-500">Wipe all payments, events & people</p>
-            </div>
-            <button
-              onClick={handleClearData}
-              className="flex items-center gap-1 px-2.5 py-1.5 border border-slate-800 hover:bg-rose-950/50 hover:border-rose-700/60 text-slate-400 hover:text-rose-300 rounded-lg text-xs font-medium transition cursor-pointer"
-            >
-              <Trash2 className="w-3 h-3" />
-              <span>Clear</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="flex justify-end pt-1">
           <button
-            onClick={onClose}
-            className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-semibold cursor-pointer"
+            type="button"
+            onClick={handleExport}
+            className="w-full min-h-[46px] px-4 rounded-[5px] bg-amber-500 hover:bg-amber-400 active:scale-[0.99] text-[#0c100e] font-mono text-xs font-bold flex items-center justify-between transition-colors cursor-pointer"
           >
-            Close
+            <span>Export JSON Backup</span>
+            <Download className="w-4 h-4" />
           </button>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json"
+            onChange={handleFileChange}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="w-full min-h-[46px] px-4 rounded-[5px] bg-[#1a231e] hover:bg-[#222e27] border border-[#27342d] text-[#e6ece8] font-mono text-xs font-semibold flex items-center justify-between transition-colors cursor-pointer"
+          >
+            <span>Import JSON Backup</span>
+            <Upload className="w-4 h-4 text-amber-400" />
+          </button>
+
+          {!confirmClear ? (
+            <button
+              type="button"
+              onClick={() => setConfirmClear(true)}
+              className="w-full min-h-[44px] px-4 rounded-[5px] border border-[#27342d] hover:border-red-500/50 hover:bg-red-950/30 text-[#8ea095] hover:text-red-300 font-mono text-xs font-medium flex items-center justify-between transition-colors cursor-pointer"
+            >
+              <span>Clear All Data</span>
+              <Trash2 className="w-4 h-4" />
+            </button>
+          ) : (
+            <div className="p-3 rounded-[5px] border border-red-500/40 bg-red-950/25 space-y-2.5">
+              <p className="text-xs text-red-200">Delete all saved expenses, tasks, and events?</p>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmClear(false)}
+                  className="min-h-[40px] rounded-[5px] bg-[#1a231e] border border-[#27342d] text-xs font-mono text-[#d6e0da] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmClear}
+                  className="min-h-[40px] rounded-[5px] bg-red-500 hover:bg-red-400 text-[#0c100e] text-xs font-mono font-bold cursor-pointer"
+                >
+                  Delete All
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

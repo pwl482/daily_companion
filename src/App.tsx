@@ -1,206 +1,128 @@
-import React, { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { AppData } from './types';
 import { loadAppData, saveAppData } from './utils/storage';
 import { Header } from './components/common/Header';
 import { OfflineIndicator } from './components/common/OfflineIndicator';
 import { FinanceInputTab } from './components/finances/FinanceInputTab';
 import { FinanceEvalTab } from './components/finances/FinanceEvalTab';
-import { TodoBoardTab } from './components/todo/TodoBoardTab';
-import { EventPlannerTab } from './components/events/EventPlannerTab';
-import { EventCalendarTab } from './components/events/EventCalendarTab';
-import { DollarSign, BarChart3, CalendarPlus, Calendar, CheckSquare } from 'lucide-react';
+import { TrackerBoard } from './components/tracker/TrackerBoard';
+import { Euro, BarChart3, CheckSquare, CalendarDays } from 'lucide-react';
 
-export type MainTab = 'finances_input' | 'finances_eval' | 'todo_board' | 'events_planner' | 'events_calendar';
+export type MainTab = 'expenses' | 'trends' | 'tasks' | 'events';
 
 export default function App() {
   const [data, setData] = useState<AppData>(() => loadAppData());
-  const [activeTab, setActiveTab] = useState<MainTab>('finances_input');
+  const [activeTab, setActiveTab] = useState<MainTab>('expenses');
 
-  // Sync state to LocalStorage
   const handleUpdateData = (newData: AppData) => {
     setData(newData);
     saveAppData(newData);
   };
 
-  const activeTicketsCount = (data.tickets || []).filter((t) => t.swimlane !== 'done').length;
+  const activeTasksCount = data.tasks.filter((t) => t.lane !== 'done').length;
+  const activeEventsCount = data.events.filter((e) => e.lane !== 'done').length;
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-blue-600 selection:text-white">
-      {/* Offline Status Toast */}
+    <div className="min-h-screen bg-[#0c100e] text-[#e6ece8] flex flex-col font-sans">
       <OfflineIndicator />
 
-      {/* Top Application Header with PWA & Backup */}
       <Header
         data={data}
         onUpdateData={handleUpdateData}
         activeTab={activeTab}
+        onSelectTab={setActiveTab}
       />
 
-      {/* Desktop Main Navigation Tabs */}
-      <nav className="hidden md:block bg-slate-900/60 border-b border-slate-800/80 sticky top-13 z-30 backdrop-blur-md">
-        <div className="max-w-6xl mx-auto px-6 flex items-center justify-between">
-          <div className="flex space-x-1 py-1.5">
-            <button
-              onClick={() => setActiveTab('finances_input')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                activeTab === 'finances_input'
-                  ? 'bg-blue-600 text-white shadow'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
-              }`}
-            >
-              <DollarSign className="w-3.5 h-3.5" />
-              <span>Payments Log & Forms</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('finances_eval')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                activeTab === 'finances_eval'
-                  ? 'bg-blue-600 text-white shadow'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
-              }`}
-            >
-              <BarChart3 className="w-3.5 h-3.5" />
-              <span>Finance Analytics & Trends</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('todo_board')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer relative ${
-                activeTab === 'todo_board'
-                  ? 'bg-blue-600 text-white shadow'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
-              }`}
-            >
-              <CheckSquare className="w-3.5 h-3.5" />
-              <span>Tasks & Sprint Board</span>
-              {activeTicketsCount > 0 && (
-                <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-blue-950 text-blue-200 border border-blue-400/30 font-mono">
-                  {activeTicketsCount}
-                </span>
-              )}
-            </button>
-
-            <button
-              onClick={() => setActiveTab('events_planner')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                activeTab === 'events_planner'
-                  ? 'bg-blue-600 text-white shadow'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
-              }`}
-            >
-              <CalendarPlus className="w-3.5 h-3.5" />
-              <span>Event Planner & People</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('events_calendar')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                activeTab === 'events_calendar'
-                  ? 'bg-blue-600 text-white shadow'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
-              }`}
-            >
-              <Calendar className="w-3.5 h-3.5" />
-              <span>Upcoming Calendar</span>
-            </button>
-          </div>
-
-          <div className="text-[10px] text-slate-500 font-mono">
-            {activeTicketsCount} tasks • {data.events.length} events • {data.oneTimePayments.length + data.recurringPayments.length} flows
-          </div>
-        </div>
-      </nav>
-
-      {/* Main View Body */}
-      <main className="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-6 pt-3 pb-20 md:pb-8">
-        {activeTab === 'finances_input' && (
+      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 pt-5 pb-24 md:pb-10">
+        {activeTab === 'expenses' && (
           <FinanceInputTab data={data} onUpdateData={handleUpdateData} />
         )}
 
-        {activeTab === 'finances_eval' && (
+        {activeTab === 'trends' && (
           <FinanceEvalTab data={data} />
         )}
 
-        {activeTab === 'todo_board' && (
-          <TodoBoardTab data={data} onUpdateData={handleUpdateData} />
-        )}
-
-        {activeTab === 'events_planner' && (
-          <EventPlannerTab
-            data={data}
-            onUpdateData={handleUpdateData}
-            onNavigateToCalendar={() => setActiveTab('events_calendar')}
+        {activeTab === 'tasks' && (
+          <TrackerBoard
+            key="tasks-board"
+            mode="task"
+            items={data.tasks}
+            onUpdateItems={(next) => handleUpdateData({ ...data, tasks: next })}
           />
         )}
 
-        {activeTab === 'events_calendar' && (
-          <EventCalendarTab
-            data={data}
-            onUpdateData={handleUpdateData}
-            onOpenPlanner={() => setActiveTab('events_planner')}
+        {activeTab === 'events' && (
+          <TrackerBoard
+            key="events-board"
+            mode="event"
+            items={data.events}
+            onUpdateItems={(next) => handleUpdateData({ ...data, events: next })}
           />
         )}
       </main>
 
-      {/* Mobile Native Bottom Navigation Bar */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-slate-900/95 backdrop-blur-lg border-t border-slate-800 pb-safe">
-        <div className="grid grid-cols-5 h-16 items-center px-1">
+      {/* Mobile Bottom Navigation Bar (4 roomy thumb-friendly tabs) */}
+      <nav
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0c100e]/95 backdrop-blur-md border-t border-[#27342d] pb-safe"
+        aria-label="Mobile navigation"
+      >
+        <div className="grid grid-cols-4 h-16 items-center">
           <button
-            onClick={() => setActiveTab('finances_input')}
-            className={`flex flex-col items-center justify-center py-1 transition select-none ${
-              activeTab === 'finances_input' ? 'text-blue-400' : 'text-slate-400 hover:text-slate-200'
+            type="button"
+            onClick={() => setActiveTab('expenses')}
+            className={`min-h-[48px] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
+              activeTab === 'expenses' ? 'text-amber-400' : 'text-[#7c9084]'
             }`}
           >
-            <DollarSign className={`w-5 h-5 ${activeTab === 'finances_input' ? 'stroke-[2.5]' : ''}`} />
-            <span className="text-[10px] font-bold mt-1">Expenses</span>
+            <Euro className="w-5 h-5" />
+            <span className="font-mono text-[10px] font-medium">Expenses</span>
           </button>
 
           <button
-            onClick={() => setActiveTab('finances_eval')}
-            className={`flex flex-col items-center justify-center py-1 transition select-none ${
-              activeTab === 'finances_eval' ? 'text-blue-400' : 'text-slate-400 hover:text-slate-200'
+            type="button"
+            onClick={() => setActiveTab('trends')}
+            className={`min-h-[48px] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
+              activeTab === 'trends' ? 'text-amber-400' : 'text-[#7c9084]'
             }`}
           >
-            <BarChart3 className={`w-5 h-5 ${activeTab === 'finances_eval' ? 'stroke-[2.5]' : ''}`} />
-            <span className="text-[10px] font-bold mt-1">Trends</span>
+            <BarChart3 className="w-5 h-5" />
+            <span className="font-mono text-[10px] font-medium">Trends</span>
           </button>
 
           <button
-            onClick={() => setActiveTab('todo_board')}
-            className={`flex flex-col items-center justify-center py-1 transition select-none relative ${
-              activeTab === 'todo_board' ? 'text-blue-400' : 'text-slate-400 hover:text-slate-200'
+            type="button"
+            onClick={() => setActiveTab('tasks')}
+            className={`min-h-[48px] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
+              activeTab === 'tasks' ? 'text-amber-400' : 'text-[#7c9084]'
             }`}
           >
-            <div className="relative">
-              <CheckSquare className={`w-5 h-5 ${activeTab === 'todo_board' ? 'stroke-[2.5]' : ''}`} />
-              {activeTicketsCount > 0 && (
-                <span className="absolute -top-1 -right-2 min-w-3.5 h-3.5 px-0.5 bg-blue-600 text-[9px] text-white font-bold rounded-full flex items-center justify-center">
-                  {activeTicketsCount > 9 ? '9+' : activeTicketsCount}
+            <span className="relative">
+              <CheckSquare className="w-5 h-5" />
+              {activeTasksCount > 0 && (
+                <span className="absolute -top-1.5 -right-2.5 font-mono text-[9px] font-bold text-amber-400 tabular-nums">
+                  {activeTasksCount > 9 ? '9+' : activeTasksCount}
                 </span>
               )}
-            </div>
-            <span className="text-[10px] font-bold mt-1">Tasks</span>
+            </span>
+            <span className="font-mono text-[10px] font-medium">Tasks</span>
           </button>
 
           <button
-            onClick={() => setActiveTab('events_planner')}
-            className={`flex flex-col items-center justify-center py-1 transition select-none ${
-              activeTab === 'events_planner' ? 'text-blue-400' : 'text-slate-400 hover:text-slate-200'
+            type="button"
+            onClick={() => setActiveTab('events')}
+            className={`min-h-[48px] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
+              activeTab === 'events' ? 'text-amber-400' : 'text-[#7c9084]'
             }`}
           >
-            <CalendarPlus className={`w-5 h-5 ${activeTab === 'events_planner' ? 'stroke-[2.5]' : ''}`} />
-            <span className="text-[10px] font-bold mt-1">Planner</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('events_calendar')}
-            className={`flex flex-col items-center justify-center py-1 transition select-none ${
-              activeTab === 'events_calendar' ? 'text-blue-400' : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            <Calendar className={`w-5 h-5 ${activeTab === 'events_calendar' ? 'stroke-[2.5]' : ''}`} />
-            <span className="text-[10px] font-bold mt-1">Calendar</span>
+            <span className="relative">
+              <CalendarDays className="w-5 h-5" />
+              {activeEventsCount > 0 && (
+                <span className="absolute -top-1.5 -right-2.5 font-mono text-[9px] font-bold text-emerald-400 tabular-nums">
+                  {activeEventsCount > 9 ? '9+' : activeEventsCount}
+                </span>
+              )}
+            </span>
+            <span className="font-mono text-[10px] font-medium">Events</span>
           </button>
         </div>
       </nav>
