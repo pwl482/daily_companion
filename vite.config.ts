@@ -16,7 +16,7 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg'],
         manifest: {
-          id: '/',
+          id: base,
           name: 'TermLog — Expenses, Tasks & Events',
           short_name: 'TermLog',
           description: 'Fast, mobile-first retro companion for logging euro expenses, tracking spending trends, managing tasks, and following upcoming events.',
@@ -26,6 +26,12 @@ export default defineConfig(() => {
           start_url: base,
           scope: base,
           icons: [
+            {
+              src: `${base}icon.svg`,
+              sizes: 'any',
+              type: 'image/svg+xml',
+              purpose: 'any',
+            },
             {
               src: `${base}pwa-192x192.png`,
               sizes: '192x192',

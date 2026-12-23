@@ -39,8 +39,8 @@ export const Header: React.FC<HeaderProps> = ({
             aria-label="TermLog Home"
           >
             <img
-              src="/icon.svg"
-              alt=""
+              src={`${import.meta.env.BASE_URL}icon.svg`}
+              alt="TermLog Logo"
               width={26}
               height={26}
               className="w-6.5 h-6.5 rounded-[5px] shrink-0"
